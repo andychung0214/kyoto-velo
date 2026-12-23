@@ -1,0 +1,349 @@
+<main [style.--accent]="colors[p.color]" [class.garage]="page === 'garage'" [class.game]="inGame">
+  <canvas
+    #stage
+    class="scene"
+    [class.visible]="inGame || page === 'garage'"
+    (pointerdown)="drag($event)"
+    (pointermove)="move($event)"
+    aria-label="京都 3D 賽道與車手"
+  ></canvas>
+  <div class="surface" [attr.inert]="panel ? '' : null">
+    @if (page === 'menu') {
+      <header>
+        <div class="brand" aria-label="VÉLO"><img src="velo.svg" width="54" height="36" alt="" />VÉLO</div>
+        <div class="tools">
+          <span class="wallet" title="代幣"><i class="coin">V</i>{{ p.coins }}</span>
+          <button class="circle" (click)="audio()" [attr.aria-label]="p.sound ? '關閉音效' : '開啟音效'">
+            <v-icon [name]="p.sound ? 'volume' : 'mute'" />
+          </button>
+          <button class="circle" (click)="open('settings')" aria-label="設定">
+            <v-icon name="settings" />
+          </button>
+          @if (canExpand) {
+            <button class="circle full" (click)="expand()" aria-label="切換全螢幕">
+              <v-icon [name]="fullscreen ? 'minimize' : 'fullscreen'" />
+            </button>
+          }
+        </div>
+      </header>
+      <section class="cover">
+        <div class="country"><i></i>JAPAN <b></b> 京都</div>
+        <h1>KYOTO</h1>
+        <div class="metrics">
+          <span title="路線距離"><v-icon name="route" />2.4 <small>km</small></span>
+          <span title="累積爬升"><v-icon name="climb" />{{ climb }} <small>m</small></span>
+          <span title="途經地標"><v-icon name="pin" />3 <small>地標</small></span>
+        </div>
+        <button matRipple class="start" (click)="start()">
+          <i></i>開始騎乘
+          <svg viewBox="0 0 51 30" aria-hidden="true">
+            <path d="M0 0h9l11 15L9 30H0l11-15z" opacity=".3" />
+            <path d="M15 0h9l11 15-11 15h-9l11-15z" opacity=".65" />
+            <path d="M30 0h9l11 15-11 15h-9l11-15z" />
+          </svg>
+        </button>
+      </section>
+      <nav class="bottom" aria-label="遊戲選單">
+        <button (click)="start(true)"><v-icon name="bike" />裝備車庫</button>
+        <button (click)="open('route')"><v-icon name="map" />路線資訊</button>
+        <button (click)="open('records')"><v-icon name="trophy" />騎乘紀錄</button>
+        <button (click)="open('guide')"><v-icon name="gamepad" />操作說明</button>
+      </nav>
+    }
+    @if (page === 'loading') {
+      <div class="shade">
+        <div class="loading">
+          <img src="velo.svg" width="64" alt="" /><strong>{{
+            loadingGarage ? '準備車庫' : '準備京都賽道'
+          }}</strong
+          ><span></span> <button (click)="menu()">取消</button>
+        </div>
+      </div>
+    }
+    @if (page === 'garage') {
+      <header>
+        <button (click)="menu()" class="back"><v-icon name="back" />主選單</button>
+        <span class="wallet"><i class="coin">V</i>{{ p.coins }}</span>
+      </header>
+      <button class="rotate" aria-label="旋轉車手" (click)="rotate()"><v-icon name="rotate" />拖曳旋轉</button>
+      <section class="locker">
+        <small class="eyebrow">GARAGE</small>
+        <h2>裝備車庫</h2>
+        <div class="slots">
+          @for (item of slots; track item.key) {
+            <button (click)="select(item)" [class.chosen]="item === slot" [attr.aria-pressed]="slot === item">
+              <v-icon [name]="item.icon" />{{ item.name }}<b>LV.{{ p.kit[item.key] + 1 }}</b>
+            </button>
+          }
+        </div>
+        <div class="levels">
+          @for (n of [0, 1, 2]; track n) {
+            <button (click)="preview(n)" [class.chosen]="level === n" [attr.aria-pressed]="level === n">
+              <b>LV.{{ n + 1 }}</b> {{ slot.names[n] }}
+              @if (n === equipped) {
+                <small><v-icon name="check" />使用中</small>
+              } @else if (n <= owned) {
+                <small>已擁有</small>
+              } @else {
+                <small><i class="coin">V</i>{{ slot.cost[n] }}</small>
+              }
+            </button>
+          }
+        </div>
+        <p class="effect">
+          {{ slot.bonus }} <b>+{{ level * slot.value }}{{ slot.unit }}</b>
+        </p>
+        <button
+          matRipple
+          class="primary"
+          [disabled]="level === equipped || level > owned + 1 || (level > owned && p.coins < price)"
+          (click)="purchase()"
+        >
+          @if (level === equipped) {
+            已裝備
+          } @else if (level <= owned) {
+            套用裝備
+          } @else if (level > owned + 1) {
+            請先解鎖 LV.{{ level }}
+          } @else if (p.coins < price) {
+            還差 {{ price - p.coins }} 枚代幣
+          } @else {
+            解鎖並裝備 <i class="coin">V</i>{{ price }}
+          }
+        </button>
+      </section>
+    }
+    @if (page === 'ride') {
+      <section class="hud" aria-label="騎乘資訊">
+        <div class="readings">
+          <div class="speed">{{ ride.kph.toFixed(0) }} <small>km/h</small></div>
+          <div class="effort" [class.tired]="ride.exhausted">
+            <v-icon name="bolt" />
+            <div><i [style.width.%]="ride.stamina"></i></div>
+          </div>
+          <div class="incline">
+            <v-icon name="climb" />{{ (ride.slope * 100).toFixed(1) }}% <v-icon name="clock" />{{
+              clock(ride.elapsed)
+            }}
+          </div>
+        </div>
+        <div class="track">
+          <div>
+            <strong>{{ sights[ride.zone].section }}</strong
+            ><b>{{ (ride.s / 1000).toFixed(2) }} <small>/ 2.40 km</small></b>
+          </div>
+          <div class="progress">
+            <i [style.width.%]="(ride.s / distance) * 100"></i>
+            @for (s of sights; track s.name) {
+              <b [style.left.%]="(s.at / distance) * 100" [class.passed]="ride.s >= s.at"></b>
+            }
+          </div>
+        </div>
+        <div class="tools">
+          <span class="wallet" aria-label="本次獲得代幣"><i class="coin">V</i>{{ ride.earned }}</span>
+          <button class="circle" (click)="camera()" aria-label="切換視角"><v-icon name="camera" /></button>
+          <button class="circle" (click)="pause()" aria-label="暫停"><v-icon name="pause" /></button>
+        </div>
+        <div class="floating">
+          @if (ride.message) {
+            <b>{{ ride.message }}</b>
+          } @else if (ride.draft) {
+            <b>跟車省力</b>
+          } @else if (ride.sprinting) {
+            <b>衝刺中</b>
+          } @else if (ride.exhausted) {
+            <b>鬆開衝刺鍵恢復體力</b>
+          } @else if (!p.auto && ride.speed < 0.1) {
+            <b>按住 W 或踩踏鍵出發</b>
+          } @else if (ride.elapsed < 6 && p.auto) {
+            <b>自動踩踏中</b>
+          }
+        </div>
+        @if (ride.hurt > 0.45) {
+          <div class="hit"></div>
+        }
+        <div class="hints">
+          <kbd>←</kbd><kbd>→</kbd>轉向 <kbd>空白鍵</kbd>衝刺 <kbd>↓</kbd>煞車
+          @if (!p.auto) {
+            <kbd>↑</kbd>踩踏
+          }
+        </div>
+        <div class="touch">
+          <button (pointerdown)="press($event, 'KeyA')" aria-label="向左"><v-icon name="left" /></button>
+          <button (pointerdown)="press($event, 'KeyD')" aria-label="向右"><v-icon name="right" /></button>
+          <button (pointerdown)="press($event, 'KeyS')">煞車</button>
+          @if (!p.auto) {
+            <button (pointerdown)="press($event, 'KeyW')">踩踏</button>
+          }
+          <button class="boost" (pointerdown)="press($event, 'Space')"><v-icon name="bolt" />衝刺</button>
+        </div>
+      </section>
+    }
+    @if (page === 'pause' || page === 'finish') {
+      <div class="shade">
+        <section class="dialog result">
+          @if (page === 'pause') {
+            <small class="eyebrow">PAUSED</small>
+            <h2>暫停騎乘</h2>
+            <p>
+              {{ sights[ride.zone].section }}　{{ (ride.s / 1000).toFixed(2) }} km　·　{{ clock(ride.elapsed) }}
+            </p>
+            <button matRipple class="primary" (click)="resume()">繼續騎乘 <v-icon name="arrow" /></button>
+            <button class="option" (click)="open('settings')">設定</button>
+            <button class="option" (click)="open('guide')">操作說明</button>
+            <button class="option" (click)="menu()">結束騎乘，保留代幣</button>
+          } @else {
+            <small class="eyebrow">KYOTO　/　FINISH</small>
+            <h2>{{ ride.record ? '個人最佳紀錄' : '完成騎乘' }}</h2>
+            <div class="time">{{ clock(ride.elapsed) }}</div>
+            <p>{{ medal(ride.elapsed) }}　·　平均時速 {{ (8640 / ride.elapsed).toFixed(1) }} km/h</p>
+            <p class="prize"><i class="coin">V</i> +{{ ride.earned }}　含完騎獎勵 80 枚</p>
+            <button matRipple class="primary" (click)="start(true)">
+              前往裝備車庫 <v-icon name="arrow" />
+            </button>
+            <button class="option" (click)="start()">再騎一次</button>
+            <button class="option" (click)="menu()">回主選單</button>
+          }
+        </section>
+      </div>
+    }
+  </div>
+  @if (panel) {
+    <div class="shade" (click)="close()">
+      <section
+        class="dialog"
+        [class.wide]="panel === 'route'"
+        (click)="$event.stopPropagation()"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="panel-title"
+      >
+        <button class="circle exit" (click)="close()" aria-label="關閉"><v-icon name="close" /></button>
+        @switch (panel) {
+          @case ('route') {
+            <small class="eyebrow">ROUTE　/　2.4 KM</small>
+            <h2 id="panel-title">京都路線</h2>
+            <div class="journal">
+              @for (s of sights; track s.name; let i = $index) {
+                <article>
+                  <div class="art" [style.background-position-x.%]="i * 50">
+                    <span>{{ visited(i) ? '已到訪' : '0' + (i + 1) }}</span>
+                  </div>
+                  <h3>{{ s.name }}</h3>
+                  <p>{{ s.caption }}</p>
+                </article>
+              }
+            </div>
+            <p>這條虛構賽道濃縮了京都三地風景。每通過一處地標獲得 30 枚代幣，完騎再得 80 枚。</p>
+            <div class="setting">
+              @for (m of medals; track m.name) {
+                <span>{{ m.name }}　{{ clock(m.seconds) }}</span>
+              }
+            </div>
+            <button class="primary" matRipple (click)="start()">開始騎乘 <v-icon name="arrow" /></button>
+          }
+          @case ('settings') {
+            <small class="eyebrow">SETTINGS</small>
+            <h2 id="panel-title">遊戲設定</h2>
+            <div class="setting">
+              <span>音效</span><mat-slide-toggle aria-label="音效" [checked]="p.sound" (change)="audio()" />
+            </div>
+            <div class="setting">
+              <span>自動踩踏</span
+              ><mat-slide-toggle
+                aria-label="自動踩踏"
+                [checked]="p.auto"
+                (change)="p.auto = !p.auto; store()"
+              />
+            </div>
+            <div class="setting">
+              <span>騎乘視角</span>
+              <div class="choices">
+                @for (n of [0, 1, 2]; track n) {
+                  <button [class.chosen]="p.camera === n" (click)="p.camera = n; store()">
+                    {{ cameras[n] }}
+                  </button>
+                }
+              </div>
+            </div>
+            <div class="setting">
+              <span>畫質</span>
+              <div class="choices">
+                @for (n of [0, 1, 2]; track n) {
+                  <button [class.chosen]="p.quality === n" (click)="p.quality = n; store()">
+                    {{ qualities[n] }}
+                  </button>
+                }
+              </div>
+            </div>
+            <div class="setting">
+              <span>主題色</span>
+              <div class="choices">
+                @for (n of [0, 1, 2, 3]; track n) {
+                  <button
+                    class="dot"
+                    [style.background]="colors[n]"
+                    [attr.aria-label]="themes[n]"
+                    [title]="themes[n]"
+                    (click)="p.color = n; store()"
+                  >
+                    @if (n === p.color) {
+                      <v-icon name="check" />
+                    }
+                  </button>
+                }
+              </div>
+            </div>
+          }
+          @case ('guide') {
+            <small class="eyebrow">CONTROLS</small>
+            <h2 id="panel-title">操作說明</h2>
+            <p>預設自動踩踏。左右轉向收集代幣、閃避路錐，跟在其他車手後方可降低風阻。</p>
+            <div class="setting">
+              左右轉向 <span><kbd>A</kbd><kbd>D</kbd> 或 <kbd>←</kbd><kbd>→</kbd></span>
+            </div>
+            <div class="setting">
+              手動踩踏與煞車 <span><kbd>W</kbd><kbd>S</kbd> 或 <kbd>↑</kbd><kbd>↓</kbd></span>
+            </div>
+            <div class="setting">按住衝刺，鬆開恢復體力 <kbd>空白鍵</kbd></div>
+            <div class="setting">切換視角 <kbd>C</kbd></div>
+            <div class="setting">暫停 <kbd>Esc</kbd></div>
+            <p>觸控裝置可按住畫面下方的按鈕。連續收集 6 枚代幣，第 6 枚價值提升至 10 枚。</p>
+          }
+          @case ('records') {
+            <small class="eyebrow">RIDE LOG</small>
+            <h2 id="panel-title">騎乘紀錄</h2>
+            <div class="setting">
+              最佳成績 <b>{{ medal(p.best) }} {{ p.best ? clock(p.best) : '—' }}</b>
+            </div>
+            <div class="setting">
+              完騎次數 <b>{{ p.rides }}</b>
+            </div>
+            <div class="setting">
+              累積里程 <b>{{ (p.meters / 1000).toFixed(2) }} km</b>
+            </div>
+            <div class="setting">
+              最高時速 <b>{{ p.maxSpeed.toFixed(1) }} km/h</b>
+            </div>
+            <div class="setting">
+              累積代幣 <b>{{ p.earned }}</b>
+            </div>
+            <button class="option spread" (click)="open('route')">
+              到訪地標　{{ stampCount }} / 3 <v-icon name="arrow" />
+            </button>
+            <p>紀錄和裝備儲存在這台裝置的瀏覽器中。</p>
+          }
+          @case ('error') {
+            <small class="eyebrow">VÉLO</small>
+            <h2 id="panel-title">無法載入 3D 畫面</h2>
+            <p>請檢查網路、啟用硬體加速，或改用支援 WebGL 2 的瀏覽器。</p>
+            <button class="primary" (click)="start(loadingGarage)">重試</button>
+          }
+        }
+      </section>
+    </div>
+  }
+  @if (!stored) {
+    <div class="warning">瀏覽器無法儲存進度，離開後紀錄會消失。</div>
+  }
+</main>

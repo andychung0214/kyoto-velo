@@ -1,0 +1,94 @@
+const { test, expect } = require('@playwright/test');
+const button = (page, name) => page.getByRole('button', { name, exact: true });
+const progress = (page) => page.evaluate(() => JSON.parse(localStorage.getItem('velo-kyoto-v1')));
+
+test('桌機、平板、手機與橫向窄螢幕能瀏覽選單和路線', async ({ page }) => {
+  await page.goto('./');
+  await expect(page.getByRole('heading', { name: 'KYOTO' })).toBeVisible();
+  for (const [width, height] of [
+    [1440, 900],
+    [768, 1024],
+    [375, 812],
+    [667, 375],
+  ]) {
+    await page.setViewportSize({ width, height });
+    const start = button(page, '開始騎乘');
+    const box = await start.boundingBox();
+    expect(box.y).toBeGreaterThan(40);
+    expect(box.y + box.height).toBeLessThan((await page.locator('nav').boundingBox()).y);
+    expect(await page.locator('nav').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await button(page, '路線資訊').click();
+    await expect(page.locator('.journal h3')).toHaveText(['八坂塔', '鴨川', '伏見稻荷大社']);
+    await page.keyboard.press('Escape');
+  }
+  await button(page, '操作說明').click();
+  await expect(page.getByRole('dialog')).toContainText('衝刺');
+});
+
+test('切換音效和配色不會被舊分頁覆寫', async ({ page, context }) => {
+  await page.goto('./');
+  const tab = await context.newPage();
+  await tab.goto('./');
+  await button(tab, '關閉音效').waitFor();
+  await button(page, '關閉音效').click();
+  await expect(button(tab, '開啟音效')).toBeVisible();
+  await tab.goto('about:blank');
+  await button(page, '設定').click();
+  await button(page, '倫敦藍').click();
+  await page.reload();
+  await expect(button(page, '開啟音效')).toBeVisible();
+  expect((await progress(page)).color).toBe(3);
+});
+
+test('旋轉車手、預覽、解鎖、換回原裝及重新載入', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('./');
+  // 專用測試存檔，驗證消費、裝備和重新載入。
+  await page.evaluate(() => localStorage.setItem('velo-kyoto-v1', JSON.stringify({ coins: 300, earned: 300 })));
+  await page.reload();
+  await button(page, '裝備車庫').click();
+  await button(page, '旋轉車手').click();
+  await page.getByText('朱紅競速', { exact: false }).click();
+  await expect(page.locator('.primary')).toBeDisabled();
+  await page.getByText('冰川白', { exact: false }).click();
+  await page.locator('.primary').click();
+  await expect(page.locator('.wallet')).toContainText('120');
+  expect((await progress(page)).kit.bike).toBe(1);
+  await page.reload();
+  await button(page, '裝備車庫').click();
+  await expect(page.locator('.levels .chosen')).toContainText('冰川白');
+  await page.getByText('石墨碳纖', { exact: false }).click();
+  await button(page, '套用裝備').click();
+  expect((await progress(page)).coins).toBe(120);
+  expect((await progress(page)).kit.bike).toBe(0);
+});
+
+test('實際進入 3D 賽道、收幣、切換視角、暫停、繼續與結算', async ({ page }) => {
+  test.setTimeout(180000);
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('response', (r) => {
+    if (r.status() >= 400) errors.push(r.url());
+  });
+  await page.setViewportSize({ width: 640, height: 380 });
+  await page.goto('./');
+  await button(page, '開始騎乘').click();
+  await expect(page.locator('.hud')).toBeVisible({ timeout: 60000 });
+  await page.keyboard.down('Space');
+  await expect(page.locator('.wallet')).not.toHaveText('V0', { timeout: 80000 });
+  await page.keyboard.up('Space');
+  await page.keyboard.press('c');
+  await page.keyboard.press('p');
+  await expect(button(page, '繼續騎乘')).toBeVisible();
+  const saved = await progress(page);
+  expect(saved.coins).toBeGreaterThan(0);
+  expect(saved.camera).toBe(1);
+  await button(page, '繼續騎乘').click();
+  await button(page, '暫停').click();
+  await button(page, '結束騎乘，保留代幣').click();
+  await page.reload();
+  await expect(page.locator('.wallet')).not.toHaveText('V0');
+  await button(page, '騎乘紀錄').click();
+  await expect(page.getByRole('dialog')).toContainText('累積里程');
+  expect(errors).toEqual([]);
+});
