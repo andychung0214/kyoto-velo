@@ -12,6 +12,14 @@ test('桌機、平板、手機與橫向窄螢幕能瀏覽選單和路線', async
     [667, 375],
   ]) {
     await page.setViewportSize({ width, height });
+    const cover = await page.locator('main').evaluate(async (main) => {
+      const url = getComputedStyle(main).backgroundImage.match(/url\("(.+?)"\)/)[1];
+      const image = new Image();
+      image.src = url;
+      await image.decode();
+      return image.naturalWidth > image.naturalHeight;
+    });
+    expect(cover).toBe(width / height > 0.8);
     const start = button(page, '開始騎乘');
     const box = await start.boundingBox();
     expect(box.y).toBeGreaterThan(40);
@@ -20,6 +28,7 @@ test('桌機、平板、手機與橫向窄螢幕能瀏覽選單和路線', async
     await button(page, '路線資訊').click();
     await expect(page.locator('.journal h3')).toHaveText(['八坂塔', '鴨川', '伏見稻荷大社']);
     await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
   }
   await button(page, '操作說明').click();
   await expect(page.getByRole('dialog')).toContainText('衝刺');
