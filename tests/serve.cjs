@@ -9,6 +9,7 @@ const mime = {
   '.woff2': 'font/woff2',
   '.svg': 'image/svg+xml',
   '.webp': 'image/webp',
+  '.mp3': 'audio/mpeg',
 };
 http
   .createServer(async (req, res) => {

@@ -9,7 +9,7 @@ export const slots = [
     key: 'bike',
     name: '公路車',
     icon: 'bike',
-    names: ['石墨碳纖', '冰川白', '朱紅競速'],
+    names: ['耐力碳纖', '破風碳纖', '競速碳纖'],
     cost: [0, 180, 450],
     bonus: '踩踏功率',
     unit: '%',
@@ -39,7 +39,7 @@ export const slots = [
     key: 'jersey',
     name: '車衣',
     icon: 'shirt',
-    names: ['夕陽橘', '琉璃藍', '墨金'],
+    names: ['經典剪裁', '透氣輕量', '競賽貼合'],
     cost: [0, 120, 300],
     bonus: '衝刺續航',
     unit: '%',
@@ -57,8 +57,22 @@ export const slots = [
   },
 ] as const;
 export type Slot = (typeof slots)[number];
-export type Kit = Record<Slot['key'], number>;
-export const newKit = (): Kit => ({ bike: 0, wheels: 0, helmet: 0, jersey: 0, shoes: 0 });
+export const paintColors = [
+  { name: '森林綠', hex: '#146044' },
+  { name: '酒紅色', hex: '#9b2341' },
+  { name: '倫敦藍', hex: '#275782' },
+  { name: '聰穎黃', hex: '#ffcf22' },
+] as const;
+export type Kit = Record<Slot['key'] | 'bikeColor' | 'jerseyColor', number>;
+export const newKit = (): Kit => ({
+  bike: 0,
+  wheels: 0,
+  helmet: 0,
+  jersey: 0,
+  shoes: 0,
+  bikeColor: 0,
+  jerseyColor: 0,
+});
 export type Profile = ReturnType<typeof newProfile>;
 export const newProfile = () => ({
   coins: 0,
@@ -71,6 +85,7 @@ export const newProfile = () => ({
   earned: 0,
   stamps: 0,
   sound: true,
+  music: true,
   auto: true,
   camera: 0,
   color: 0,
@@ -99,7 +114,12 @@ export function restore(): Profile {
     p.camera = Math.floor(p.camera % 3);
     p.color = Math.floor(p.color % 4);
     p.quality = Math.floor(p.quality % 3);
-    for (const k of ['sound', 'auto'] as const) if (typeof saved[k] === 'boolean') p[k] = saved[k];
+    for (const k of ['sound', 'music', 'auto'] as const) if (typeof saved[k] === 'boolean') p[k] = saved[k];
+    if (saved.music === undefined && !p.sound) p.music = false;
+    for (const k of ['bikeColor', 'jerseyColor'] as const) {
+      const selected = saved.kit?.[k];
+      if (Number.isInteger(selected) && selected >= 0 && selected < paintColors.length) p.kit[k] = selected;
+    }
     for (const { key: k } of slots) {
       if ([0, 1, 2].includes(saved.owned?.[k])) p.owned[k] = saved.owned[k];
       if ([0, 1, 2].includes(saved.kit?.[k]) && saved.kit[k] <= p.owned[k]) p.kit[k] = saved.kit[k];

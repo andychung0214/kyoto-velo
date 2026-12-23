@@ -18,6 +18,7 @@ import {
   profileKey,
   medal,
   medals,
+  paintColors,
 } from './game/ride';
 import type { World } from './game/world';
 
@@ -35,6 +36,7 @@ export class App {
   page: Page = 'menu';
   panel: Panel = '';
   slots = slots;
+  paintColors = paintColors;
   sights = sights;
   medals = medals;
   medal = medal;
@@ -59,6 +61,8 @@ export class App {
   ride = new Ride(this.p, () => {});
   private last = 0;
   private lastSave = 0;
+  private lastHud = 0;
+  private pendingRedraw = false;
   private animation = 0;
   private loadId = 0;
   get inGame() {
@@ -84,13 +88,17 @@ export class App {
   }
   constructor() {
     this.sound.enable(this.p.sound);
+    this.sound.music(this.p.music, this.page);
   }
   store() {
     this.stored = save(this.p);
   }
-  audio() {
-    this.p.sound = !this.p.sound;
+  audio(setting?: 'music' | 'sound') {
+    if (setting) this.p[setting] = !this.p[setting];
+    else this.p.music = this.p.sound = !(this.p.music || this.p.sound);
     this.sound.enable(this.p.sound);
+    this.sound.music(this.p.music, this.page);
+    this.sound.unlock();
     this.store();
   }
   open(panel: Panel) {
@@ -125,10 +133,12 @@ export class App {
     if (e.key !== profileKey) return;
     Object.assign(this.p, restore());
     this.sound.enable(this.p.sound);
+    this.sound.music(this.p.music, this.page);
     if (this.page === 'garage') this.select(this.slot);
   }
   @HostListener('document:visibilitychange') visibility() {
     if (document.hidden) this.blur();
+    this.sound.music(this.p.music, this.page);
   }
   @HostListener('window:blur') blur() {
     this.clearInput();
@@ -189,7 +199,9 @@ export class App {
     this.dragging = undefined;
   }
   active(...keys: string[]) {
-    return keys.some((k) => this.keys.has(k) || Array.from(this.touches.values()).includes(k));
+    if (keys.some((k) => this.keys.has(k))) return true;
+    for (const key of this.touches.values()) if (keys.includes(key)) return true;
+    return false;
   }
   clearInput() {
     this.keys.clear();
@@ -206,6 +218,7 @@ export class App {
     cancelAnimationFrame(this.animation);
     this.close();
     this.page = 'menu';
+    this.sound.music(this.p.music, this.page);
     this.clearInput();
     this.sound.idle();
     this.store();
@@ -224,7 +237,8 @@ export class App {
       this.world ??= new World(this.stage.nativeElement);
       if (garage) {
         this.page = 'garage';
-        this.select(this.slot);
+        this.sound.music(this.p.music, this.page);
+        this.level = this.equipped;
         this.world.angle = 0.45;
         this.change.detectChanges();
         this.redraw();
@@ -250,6 +264,14 @@ export class App {
     }
     this.change.markForCheck();
   }
+  get paintKey() {
+    return this.slot.key === 'bike' ? 'bikeColor' : 'jerseyColor';
+  }
+  recolor(index: number) {
+    this.p.kit[this.paintKey] = index;
+    this.store();
+    this.redraw();
+  }
   select(item: Slot) {
     this.slot = item;
     this.preview(this.equipped);
@@ -273,7 +295,13 @@ export class App {
     if (this.dragging === undefined || !this.world || this.page !== 'garage') return;
     this.world.angle += (e.clientX - this.dragging) * 0.013;
     this.dragging = e.clientX;
-    this.redraw();
+    if (!this.pendingRedraw) {
+      this.pendingRedraw = true;
+      requestAnimationFrame(() => {
+        this.pendingRedraw = false;
+        this.redraw();
+      });
+    }
   }
   rotate() {
     if (this.world) {
@@ -288,6 +316,7 @@ export class App {
   pause() {
     if (this.page !== 'ride') return;
     this.page = 'pause';
+    this.sound.music(this.p.music, this.page);
     cancelAnimationFrame(this.animation);
     this.clearInput();
     this.sound.idle();
@@ -296,6 +325,7 @@ export class App {
   resume() {
     this.close();
     this.page = 'ride';
+    this.sound.music(this.p.music, this.page);
     this.change.detectChanges();
     this.last = performance.now();
     this.animation = requestAnimationFrame(this.frame);
@@ -320,10 +350,15 @@ export class App {
     }
     if (ride.finished) {
       this.page = 'finish';
+      this.sound.music(this.p.music, this.page);
       this.sound.idle();
       this.clearInput();
     } else this.animation = requestAnimationFrame(this.frame);
-    this.change.detectChanges();
+    // 3D 場景跟隨螢幕更新，數字儀表以每秒 20 次更新。
+    if (ride.finished || now - this.lastHud >= 50) {
+      this.change.detectChanges();
+      this.lastHud = now;
+    }
   };
 }
 bootstrapApplication(App).catch(console.error);

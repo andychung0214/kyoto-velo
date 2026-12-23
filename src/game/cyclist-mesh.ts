@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { paintColors, type Kit as RideKit } from './ride';
 
 export const V = (x: number, y: number, z: number) => new T.Vector3(x, y, z);
 export const tau = Math.PI * 2;
@@ -6,13 +7,33 @@ export type Point = [number, number, number];
 export type Profile = [distance: number, width: number, depth?: number, sweep?: number, side?: number][];
 export const sides = [-1, 1];
 
-export interface Kit {
-  bike: number;
-  wheels: number;
-  helmet: number;
-  jersey: number;
-  shoes: number;
+type ColorSlot = 'bikeColor' | 'jerseyColor';
+export type Kit = Omit<RideKit, ColorSlot> & Partial<Pick<RideKit, ColorSlot>>;
+export const finishes = paintColors.map(({ hex }) => Number.parseInt(hex.slice(1), 16));
+
+/** 記住同色零件佔用的頂點範圍，換色時只更新這些區段。 */
+export class Tint {
+  private readonly ranges: { attribute: T.BufferAttribute; start: number; end: number }[] = [];
+
+  constructor(public hex: number) {}
+
+  bind(attribute: T.BufferAttribute, start: number, end: number) {
+    this.ranges.push({ attribute, start, end });
+  }
+
+  set(hex: number) {
+    if (this.hex === hex) return;
+    this.hex = hex;
+    const c = new T.Color(hex);
+    for (const { attribute, start, end } of this.ranges) {
+      for (let i = start; i < end; i++) attribute.setXYZ(i, c.r, c.g, c.b);
+      attribute.addUpdateRange(start * 3, (end - start) * 3);
+      attribute.needsUpdate = true;
+    }
+  }
 }
+
+type Paint = number | Tint;
 
 const up = V(0, 1, 0);
 const longitudinal = V(0, 0, 1);
@@ -27,11 +48,12 @@ export class Parts {
   private readonly uv: number[] = [];
   private readonly index: number[] = [];
   private readonly seams: number[] = [];
+  private readonly tints: { tint: Tint; start: number; end: number }[] = [];
 
   grid(
     cols: number,
     rows: number,
-    color: number | number[],
+    color: Paint | number[],
     get: (u: number, row: number) => T.Vector3,
     loop = true,
     v?: (row: number) => number,
@@ -39,6 +61,10 @@ export class Parts {
     if (this.coarse && loop) cols = Math.max(4, Math.ceil(cols * 0.4));
     const tint = new T.Color();
     const base = this.pos.length / 3;
+    if (color instanceof Tint) {
+      this.tints.push({ tint: color, start: base, end: base + rows * (cols + 1) });
+      color = color.hex;
+    }
     for (let j = 0; j < rows; j++) {
       tint.setHex(typeof color === 'number' ? color : color[j]);
       for (let i = 0; i <= cols; i++) {
@@ -60,7 +86,7 @@ export class Parts {
   }
 
   /** 橢圓截面沿局部 Y 軸排列，sweep 與 side 控制每圈的偏移。 */
-  shape(origin: Point, rings: Profile, color: number, n = 16, axis = up) {
+  shape(origin: Point, rings: Profile, color: Paint, n = 16, axis = up) {
     const q = rotationTo(axis.clone());
     const center = V(...origin);
     const y0 = rings[0][0],
@@ -80,7 +106,7 @@ export class Parts {
     );
   }
 
-  oval(origin: Point, radii: Point, color: number, n = 10, axis = up) {
+  oval(origin: Point, radii: Point, color: Paint, n = 10, axis = up) {
     const rings: Profile = [];
     const steps = this.coarse ? 4 : Math.max(5, Math.ceil(n / 2));
     for (let j = 0; j <= steps; j++) {
@@ -90,7 +116,7 @@ export class Parts {
     this.shape(origin, rings, color, n, axis);
   }
 
-  rod(a: Point, b: Point, radius: number, color: number, end = radius, depth = 1, n = 8) {
+  rod(a: Point, b: Point, radius: number, color: Paint, end = radius, depth = 1, n = 8) {
     const delta = V(...b).sub(V(...a));
     this.shape(
       a,
@@ -157,7 +183,9 @@ export class Parts {
   mesh(parent: T.Object3D, material: T.Material) {
     const g = new T.BufferGeometry();
     g.setAttribute('position', new T.Float32BufferAttribute(this.pos, 3));
-    g.setAttribute('color', new T.Float32BufferAttribute(this.rgb, 3));
+    const colors = new T.Float32BufferAttribute(this.rgb, 3);
+    for (const { tint, start, end } of this.tints) tint.bind(colors, start, end);
+    g.setAttribute('color', colors);
     g.setAttribute('uv', new T.Float32BufferAttribute(this.uv, 2));
     g.setIndex(this.index);
     g.computeVertexNormals();

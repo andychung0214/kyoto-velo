@@ -85,7 +85,16 @@ export class World {
   private low = false;
   private w = 0;
   private h = 0;
-  private slow = 0;
+  private loadLevel = 0;
+  private samples = 0;
+  private frameTime = 0;
+  private headroom = 0;
+  private scratch = new T.Vector3();
+  private next = new T.Vector3();
+  private prev = new T.Vector3();
+  private lightOffset = new T.Vector3(-30, 28, -36);
+  private coins: T.Group[] = [];
+  private cones: T.Group[] = [];
   private particles = new T.BufferGeometry();
   private petals = new Float32Array(220 * 3);
   private center = new T.Vector3();
@@ -137,21 +146,46 @@ export class World {
     specks.frustumCulled = false;
     this.track.add(specks);
   }
+  // 收集多個影格後才切換解析度，避免偶發延遲造成畫質反覆跳動。
+  private adapt(dt: number) {
+    if (dt <= 0) return;
+    this.samples++;
+    this.frameTime += Math.min(dt, 0.12);
+    if (this.frameTime < 0.8 || this.samples < 9) return;
+    const mean = this.frameTime / this.samples;
+    this.samples = this.frameTime = 0;
+    let level = this.loadLevel;
+    if (mean > 0.044) level += 2;
+    else if (mean > 0.026) level++;
+    else if (mean < 0.0185 && ++this.headroom >= 7) level--;
+    if (mean >= 0.0185) this.headroom = 0;
+    level = clamp(level, 0, 3);
+    if (level !== this.loadLevel) {
+      this.loadLevel = level;
+      this.headroom = 0;
+      this.quality = -1;
+    }
+  }
   private size(quality: number) {
     const w = this.canvas.clientWidth || innerWidth,
       h = this.canvas.clientHeight || innerHeight;
     if (this.w === w && this.h === h && quality === this.quality) return;
     this.quality = quality;
-    this.low = quality === 1 || (quality === 0 && (w < 700 || this.slow > 24));
+    const mobile = w < 700 || (h < 600 && w < 980);
+    const level = quality === 2 ? 0 : quality === 1 ? 2 : Math.max(mobile ? 2 : 0, this.loadLevel);
+    this.low = level >= 2;
+    this.canvas.classList.toggle('efficient', this.low);
     this.w = w;
     this.h = h;
     this.camera.aspect = w / h;
-    const pixelBudget = this.low ? 640000 : quality === 2 ? 3200000 : 1900000;
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, Math.sqrt(pixelBudget / (w * h))));
-    this.renderer.setSize(w, h, false);
+    const pixelBudget = quality === 2 ? 3200000 : [1650000, 1050000, 640000, 365000][level];
+    const ratio = Math.min(devicePixelRatio, Math.sqrt(pixelBudget / (w * h)));
+    this.renderer.setDrawingBufferSize(w, h, ratio);
     this.track.fog = new T.Fog(0xe9dfd8, this.low ? 48 : 70, this.low ? 177 : 212);
     this.camera.far = this.low ? 180 : 218;
     this.sun.castShadow = !this.low;
+    this.renderer.shadowMap.enabled = !this.low;
+    this.particles.setDrawRange(0, this.low ? 78 : 220);
   }
   display(kit: Kit, quality: number) {
     this.size(quality);
@@ -181,7 +215,10 @@ export class World {
       this.updateCourse = course(this.track, manager);
       const tokenModel = token(),
         coneModel = cone();
-      for (const item of ride.items) this.objects.add((item.type === 'coin' ? tokenModel : coneModel).clone());
+      // 畫面中最多同時出現三組代幣和兩排路錐，沿途重用相同模型。
+      for (let i = 0; i < 9; i++) this.coins.push(tokenModel.clone());
+      for (let i = 0; i < 6; i++) this.cones.push(coneModel.clone());
+      this.objects.add(...this.coins, ...this.cones);
       for (let i = 0; i < 2; i++) {
         const rival = createCyclist({
           rival: true,
@@ -196,9 +233,7 @@ export class World {
   }
   render(r: Ride, dt: number) {
     if (r !== this.lastRide) this.setup(r);
-    if (dt > 0.047 && this.slow <= 24 && r.p.quality === 0) {
-      if (++this.slow > 24) this.quality = -1;
-    }
+    if (r.p.quality === 0) this.adapt(dt);
     this.size(r.p.quality);
     const s = r.s,
       x = r.x,
@@ -210,12 +245,13 @@ export class World {
     const body = place(this.player.root, s, x, 0.008, 0, true);
     body.visible = mode !== 2;
     body.rotateY(-this.side * 0.041);
-    const turn = point(s + 6)
-      .sub(point(s))
+    const mid = point(s, 0, 0, this.scratch);
+    const turn = point(s + 6, 0, 0, this.next)
+      .sub(mid)
       .normalize()
-      .sub(
-        point(s)
-          .sub(point(s - 6))
+      .add(
+        point(s - 6, 0, 0, this.prev)
+          .sub(mid)
           .normalize(),
       );
     body.rotateZ(clamp(-this.side * 0.06 - turn.x * 1.42, -0.32, 0.32));
@@ -242,8 +278,8 @@ export class World {
     );
     cam.rotateZ(this.side * 0.007);
     cam.updateProjectionMatrix();
-    this.center.copy(point(s + 8));
-    this.sun.position.copy(this.center).add(new T.Vector3(-30, 28, -36));
+    point(s + 8, 0, 0, this.center);
+    this.sun.position.copy(this.center).add(this.lightOffset);
     this.sun.target.position.copy(this.center);
     this.updateCourse!(s, cam, time, this.low);
     let visible = 0;
@@ -255,30 +291,33 @@ export class World {
       other.animate(time * 7.1, rider.s / 0.337, 0);
     }
     for (; visible < 2; visible++) this.rivals[visible].root.visible = false;
+    let coins = 0,
+      cones = 0;
     for (let i = 0; i < r.items.length; i++) {
-      const item = r.items[i],
-        model = this.objects.children[i];
-      model.visible = !item.taken && item.s > s - 3 && item.s < s + 92;
-      if (model.visible) {
-        if (item.type === 'coin')
-          place(
-            model,
-            item.s,
-            item.x,
-            0.91 + 0.085 * Math.sin(time * 3 + i),
-            0.68 * Math.sin(time * 3 + i * 0.2),
-          );
-        else place(model, item.s, item.x, 0.014, 0, true);
-      }
+      const item = r.items[i];
+      if (item.s > s + 92) break;
+      if (item.taken || item.s < s - 3) continue;
+      if (item.type === 'coin')
+        place(
+          this.coins[coins++],
+          item.s,
+          item.x,
+          0.91 + 0.085 * Math.sin(time * 3 + i),
+          0.68 * Math.sin(time * 3 + i * 0.2),
+        ).visible = true;
+      else place(this.cones[cones++], item.s, item.x, 0.014, 0, true).visible = true;
     }
+    for (; coins < this.coins.length; coins++) this.coins[coins].visible = false;
+    for (; cones < this.cones.length; cones++) this.cones[cones].visible = false;
     const pos = this.particles.getAttribute('position');
-    for (let i = 0; i < pos.count; i++) {
+    for (let i = 0; i < this.particles.drawRange.count; i++) {
       const j = i * 3,
         d = ((this.petals[j + 2] + 88 - (s % 44)) % 44) - 5;
       const p = point(
         s + d,
         this.petals[j] + 1.7 * Math.sin(time * 0.71 + i),
         (this.petals[j + 1] + 10 - ((time * 0.85) % 10)) % 10,
+        this.scratch,
       );
       pos.setXYZ(i, p.x, p.y, p.z);
     }

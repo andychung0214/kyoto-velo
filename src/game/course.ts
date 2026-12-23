@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clamp, distance, elevation, grade, sights, zoneAt } from './ride';
 import { createKyoto } from './kyoto';
 import { createNature } from './nature';
@@ -10,10 +11,10 @@ for (let i = 1; i < samples.length; i++) {
   samples[i].copy(samples[i - 1]).add(new T.Vector3(Math.sin(a), 0, -Math.cos(a)));
 }
 
-export function point(s: number, x = 0, y = 0) {
+export function point(s: number, x = 0, y = 0, target = new T.Vector3()) {
   const c = clamp(s + 100, 0, samples.length - 2),
     i = Math.floor(c);
-  const p = samples[i].clone().lerp(samples[i + 1], c - i);
+  const p = target.lerpVectors(samples[i], samples[i + 1], c - i);
   const a = turn(s);
   p.x += x * Math.cos(a);
   p.z += x * Math.sin(a);
@@ -22,7 +23,7 @@ export function point(s: number, x = 0, y = 0) {
 }
 
 export function place(o: T.Object3D, s: number, x = 0, y = 0, angle = 0, tilt = false) {
-  o.position.copy(point(s, x, y));
+  point(s, x, y, o.position);
   o.rotation.set(tilt ? Math.atan(grade(s)) : 0, -turn(s), 0, 'YXZ');
   if (angle) o.rotateY(angle);
   return o;
@@ -171,6 +172,59 @@ export function contact(size: number, length: number) {
   return shadow;
 }
 
+// Keep the same atlas, rooflines, shop fronts and large beams. Skip fine trim that resolves
+// to a few pixels at distance, sharing all vertex buffers with the full model.
+function distantArchitecture(model: T.Mesh) {
+  const source = model.geometry;
+  const points = source.getAttribute('position');
+  const index = source.getIndex()!;
+  const a = new T.Vector3(),
+    ab = new T.Vector3(),
+    ac = new T.Vector3();
+  const triangles: number[] = [];
+  for (let i = 0; i < index.count; i += 3) {
+    const x = index.getX(i),
+      y = index.getX(i + 1),
+      z = index.getX(i + 2);
+    a.fromBufferAttribute(points, x);
+    ab.fromBufferAttribute(points, y).sub(a);
+    ac.fromBufferAttribute(points, z).sub(a);
+    const wire = a.y > 6.7 && a.z > -0.65 && Math.max(Math.abs(ab.x), Math.abs(ac.x)) > 3.5;
+    if (wire || ab.cross(ac).lengthSq() >= 0.031) triangles.push(x, y, z);
+  }
+  const geometry = new T.BufferGeometry();
+  for (const [name, attr] of Object.entries(source.attributes)) geometry.setAttribute(name, attr);
+  geometry.setIndex(triangles);
+  geometry.boundingSphere = source.boundingSphere;
+  return new T.Mesh(geometry, model.material);
+}
+
+function mergeRoadSurfaces(group: T.Group) {
+  const bySurface = new Map<T.Material, T.Mesh[]>();
+  for (const object of group.children) {
+    if (!(object instanceof T.Mesh) || !object.receiveShadow) continue;
+    if (!bySurface.has(object.material)) bySurface.set(object.material, []);
+    bySurface.get(object.material)!.push(object);
+  }
+  for (const [material, parts] of bySurface) {
+    if (parts.length <= 1) continue;
+    const merged = new T.Mesh(mergeGeometries(parts.map((part) => part.geometry)), material);
+    merged.receiveShadow = true;
+    group.remove(...parts);
+    group.add(merged);
+  }
+  group.updateMatrixWorld(true);
+  group.traverse((o) => (o.matrixAutoUpdate = false));
+}
+
+interface Prop {
+  s: number;
+  matrix: T.Matrix4;
+  center: T.Vector3;
+  near: T.InstancedMesh[];
+  distant: T.InstancedMesh[];
+}
+
 export function course(scene: T.Scene, manager: T.LoadingManager) {
   const kyoto = createKyoto(),
     nature = createNature(manager),
@@ -190,15 +244,76 @@ export function course(scene: T.Scene, manager: T.LoadingManager) {
   post.castShadow = true;
   const deck = new T.Mesh(new T.BoxGeometry(57, 1, 6), curb);
   const pier = new T.Mesh(new T.BoxGeometry(1.6, 5, 4), wall);
-  const prototypes = new Map<string, T.Object3D>();
-  function clone(name: string, make: () => T.Object3D) {
-    if (!prototypes.has(name)) prototypes.set(name, make());
-    return prototypes.get(name)!.clone();
+  const batches = new Map<string, Pick<Prop, 'near' | 'distant'>>();
+  const draws: T.InstancedMesh[] = [];
+  function batch(model: T.Object3D, shadows: boolean) {
+    const parts: T.InstancedMesh[] = [];
+    model.traverse((part) => {
+      if (!(part instanceof T.Mesh)) return;
+      // The most frequent prop is a railing post every 3.2 m, over a window of at most 260 m.
+      const draw = new T.InstancedMesh(part.geometry, part.material, 96);
+      draw.castShadow = shadows && part.castShadow;
+      draw.receiveShadow = shadows && part.receiveShadow;
+      draw.instanceMatrix.setUsage(T.DynamicDrawUsage);
+      draw.matrixAutoUpdate = false;
+      draw.visible = false;
+      draw.count = 0;
+      draws.push(draw);
+      parts.push(draw);
+      scene.add(draw);
+    });
+    return parts;
   }
-  const chunks = new Map<number, T.Group>();
+  // Spread creation of new forest and district templates across the approach, well before a
+  // chunk needs them. The seeded factories never advance the route's placement random stream.
+  function templateFor(id: string, build: (reduced: boolean) => T.Object3D) {
+    let template = batches.get(id);
+    if (!template) {
+      template = { near: batch(build(false), true), distant: batch(build(true), false) };
+      batches.set(id, template);
+    }
+    return template;
+  }
+  function block(zone: number, seed: number, reduced: boolean) {
+    const original = kyoto.block(zone, seed);
+    return reduced ? distantArchitecture(original) : original;
+  }
+  const warm: (() => void)[] = [];
+  for (const kind of [2, 1, 0]) {
+    for (let seed = 0; seed < 3; seed++) {
+      warm.push(() => templateFor('t' + kind + seed, (reduced) => nature.tree(kind, seed, reduced)));
+    }
+  }
+  for (const zone of [0, 1, 2]) {
+    for (let seed = 0; seed < 10; seed++) {
+      warm.push(() => templateFor('b' + zone + seed, (reduced) => block(zone, seed, reduced)));
+    }
+  }
+  let prepared = 0;
+  const pose = new T.Object3D();
+  function addProp(
+    props: Prop[],
+    id: string,
+    build: (reduced: boolean) => T.Object3D,
+    s: number,
+    x: number,
+    y: number,
+    angle = 0,
+    tilt = false,
+    scale = 1,
+    stretch = 1,
+  ) {
+    const template = templateFor(id, build);
+    place(pose, s, x, y, angle, tilt);
+    pose.scale.set(scale * stretch, scale, scale);
+    pose.updateMatrix();
+    props.push({ ...template, s, center: pose.position.clone(), matrix: pose.matrix.clone() });
+  }
+  const chunks = new Map<number, { group: T.Group; props: Prop[] }>();
   const step = 80;
   function segment(start: number) {
     const group = new T.Group();
+    const props: Prop[] = [];
     const end = start + step,
       zone = zoneAt(start);
     ribbon(group, asphalt, start, end, -4.2, 4.2, 0);
@@ -220,7 +335,7 @@ export function course(scene: T.Scene, manager: T.LoadingManager) {
           ribbon(group, rail, start, end, -6.03, -6.03, h, h + 0.087);
           ribbon(group, rail, start, end, -6.084, -5.978, h + 0.087);
         }
-        for (let s = start; s < end; s += 3.2) group.add(place(post.clone(), s, -6.03, 0.64));
+        for (let s = start; s < end; s += 3.2) addProp(props, 'post', () => post, s, -6.03, 0.64);
         if (start === 960 || start === 1360) {
           group.add(place(deck.clone(), start, -35, -0.58));
           for (const x of [-16, -32, -48]) group.add(place(pier.clone(), start, x, -3));
@@ -232,31 +347,66 @@ export function course(scene: T.Scene, manager: T.LoadingManager) {
         const nearPagoda = s < 158 && left === false;
         const houseX = river ? -70 : side * 6.58;
         const seed = nearPagoda || forest ? 9 : Math.floor(rand() * 9);
-        const b = clone('b' + zone + seed, () => kyoto.block(zone, seed));
-        b.scale.x = river ? 1.55 : 1.065;
-        group.add(place(b, s, houseX, 0.135, angle, !river));
+        addProp(
+          props,
+          'b' + zone + seed,
+          (reduced) => block(zone, seed, reduced),
+          s,
+          houseX,
+          0.135,
+          angle,
+          !river,
+          1,
+          river ? 1.55 : 1.065,
+        );
         if (
           (river && s % 24 === 4) ||
           (!river && (forest || nearPagoda || rand() < 0.39) && !(left && s >= 16 && s <= 42))
         ) {
           const choice = forest ? 2 : nearPagoda || river ? 0 : rand() < 0.6 ? 0 : 1;
           const treeSeed = Math.floor(rand() * 3);
-          const t = clone('t' + choice + treeSeed, () => nature.tree(choice, treeSeed));
-          t.scale.setScalar(0.76 + rand() * 0.44);
+          const scale = 0.76 + rand() * 0.44;
           if (!nearPagoda || s < 40 || s > 130)
-            group.add(place(t, s + rand() * 2, side * (forest ? 8.1 : 4.97), 0.14, rand() * 6));
+            addProp(
+              props,
+              't' + choice + treeSeed,
+              (reduced) => nature.tree(choice, treeSeed, reduced),
+              s + rand() * 2,
+              side * (forest ? 8.1 : 4.97),
+              0.14,
+              rand() * 6,
+              false,
+              scale,
+            );
         }
         if (river || forest || nearPagoda || rand() < 0.22) {
           const id = Math.floor(rand() * 3);
-          const shrubs = clone('s' + id, () => nature.shrubs(id));
-          group.add(place(shrubs, s, side * (river ? 5.61 : 5.54), 0.155, angle, true));
+          addProp(
+            props,
+            's' + id,
+            (reduced) => nature.shrubs(id, reduced),
+            s,
+            side * (river ? 5.61 : 5.54),
+            0.155,
+            angle,
+            true,
+          );
         }
         if (river || forest || rand() < 0.33) {
           const choice = forest ? 2 : river ? 0 : 1;
           const seed = Math.floor(rand() * 3);
-          const t = clone('t' + choice + seed, () => nature.tree(choice, seed));
-          t.scale.setScalar(1.15 + rand() * 0.68);
-          group.add(place(t, s + rand() * 2, river ? -62 : side * (16 + rand() * 4), 0.1, rand() * 6));
+          const scale = 1.15 + rand() * 0.68;
+          addProp(
+            props,
+            't' + choice + seed,
+            (reduced) => nature.tree(choice, seed, reduced),
+            s + rand() * 2,
+            river ? -62 : side * (16 + rand() * 4),
+            0.1,
+            rand() * 6,
+            false,
+            scale,
+          );
         }
       }
     }
@@ -268,7 +418,8 @@ export function course(scene: T.Scene, manager: T.LoadingManager) {
       for (let j = 0; j < 11; j++)
         ribbon(group, paintWhite, pos + 3, pos + 6, -3.7 + j * 0.68, -3.31 + j * 0.68, 0.012);
     }
-    return group;
+    mergeRoadSurfaces(group);
+    return { group, props };
   }
   const pagoda = place(kyoto.landmark(0), sights[0].at, 17, 0.4);
   const tower = place(kyoto.landmark(1), sights[1].at + 90, -73, 0.1);
@@ -276,7 +427,10 @@ export function course(scene: T.Scene, manager: T.LoadingManager) {
   const gate = place(kyoto.landmark(2), sights[2].at, 0, 0.13, 0, true);
   fixed.add(pagoda, tower, gate);
   const mini = kyoto.landmark(3);
-  for (let s = 2144; s < 2370; s += 4) fixed.add(place(mini.clone(), s, 0, 0.115, 0, true));
+  const gates: Prop[] = [];
+  for (let s = 2144; s < 2370; s += 4) {
+    addProp(gates, 'gate', (reduced) => (reduced ? distantArchitecture(mini) : mini), s, 0, 0.115, 0, true);
+  }
   const finish = new T.Group();
   const banner = paint(1024, 128, (c) => {
     c.fillStyle = '#14171b';
@@ -307,19 +461,49 @@ export function course(scene: T.Scene, manager: T.LoadingManager) {
   return (s: number, camera: T.Camera, time: number, low: boolean) => {
     far.position.copy(camera.position);
     water.map!.offset.x = time * 0.008;
-    if (active === Math.floor(s / step) && low === wasLow) return;
+    // Layout and distance bands only change at whole metres, independently of display frame rate.
+    if (active === Math.floor(s) && low === wasLow) return;
+    active = Math.floor(s);
     wasLow = low;
-    fixed.visible = s < 230 || s > 1930 || (s > 930 && s < 1370);
+    const behind = 10;
+    const ahead = low ? 196 : 236;
+    const nearDistance = low ? 25 : 35;
+    const farDistance = low ? 190 : 228;
+    const first = Math.floor(s / step) - 1;
+    const last = Math.min(31, Math.floor((s + ahead) / step));
+    if (prepared < warm.length && active >= (prepared + 1) * 6) warm[prepared++]();
+    fixed.visible = s < 230 || s + ahead >= sights[2].at || (s > 930 && s < 1370);
     pagoda.visible = s < 230;
     tower.visible = s > 930 && s < 1370;
-    for (const o of fixed.children.slice(2)) o.visible = s > 1930;
-    active = Math.floor(s / step);
-    for (const [k, chunk] of chunks) chunk.visible = k >= active - 1 && k <= active + (low ? 2 : 3);
-    for (let k = active - 1; k <= active + (low ? 2 : 3); k++) {
-      if (k > 31 || chunks.has(k)) continue;
-      const chunk = segment(k * step);
-      chunks.set(k, chunk);
-      scene.add(chunk);
+    gate.visible = s + ahead >= sights[2].at && s < sights[2].at + 30;
+    for (const draw of draws) draw.count = 0;
+    function collect(props: Prop[]) {
+      for (const prop of props) {
+        if (prop.s < s - behind || prop.s > s + ahead) continue;
+        const d2 = prop.center.distanceToSquared(camera.position);
+        if (d2 > farDistance * farDistance) continue;
+        const close = d2 < nearDistance * nearDistance;
+        const parts = close ? prop.near : prop.distant;
+        for (const draw of parts) draw.setMatrixAt(draw.count++, prop.matrix);
+      }
+    }
+    if (s + ahead >= 2144) collect(gates);
+    for (const [k, chunk] of chunks) chunk.group.visible = k >= first && k <= last;
+    for (let k = first; k <= last; k++) {
+      let chunk = chunks.get(k);
+      if (!chunk) {
+        chunk = segment(k * step);
+        chunks.set(k, chunk);
+        scene.add(chunk.group);
+      }
+      collect(chunk.props);
+    }
+    for (const draw of draws) {
+      draw.visible = draw.count > 0;
+      if (draw.visible) {
+        draw.instanceMatrix.needsUpdate = true;
+        draw.computeBoundingSphere();
+      }
     }
   };
 }

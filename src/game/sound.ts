@@ -6,6 +6,14 @@ function studio() {
   const context = new AudioContext({ latencyHint: 'interactive' });
   const output = new GainNode(context, { gain: volume });
   output.connect(context.destination);
+  const musicBus = new GainNode(context, { gain: 0 });
+  musicBus.connect(context.destination);
+  // 讓瀏覽器串流解碼音樂，避免在手機記憶體常駐整首無壓縮音軌。
+  const music = new Audio();
+  music.preload = 'none';
+  music.loop = true;
+  music.src = new URL('kyoto-ride.mp3', document.baseURI).href;
+  context.createMediaElementSource(music).connect(musicBus);
 
   // 同一段白雜訊以不同速度通過濾波器，分別模擬風、胎噪與河水。
   const noise = context.createBuffer(1, 3 * context.sampleRate, context.sampleRate);
@@ -21,7 +29,7 @@ function studio() {
     const click = 0.58 * Math.sin(2 * Math.PI * 1810 * t) + 0.38 * (2 * Math.random() - 1);
     teeth[i] = click * Math.exp(-850 * t) * (0.87 + 0.13 * Math.cos((phase * Math.PI) / 3));
   }
-  return { context, output, noise, ratchet };
+  return { context, output, noise, ratchet, musicBus, music };
 }
 
 function ridingMix({ context, output, noise, ratchet }: ReturnType<typeof studio>) {
@@ -88,6 +96,28 @@ export class RideSound {
   private audio: ReturnType<typeof studio> | undefined;
   private mix: ReturnType<typeof ridingMix> | undefined;
   private enabled = true;
+  private musicOn = true;
+  private musicLevel = 0.23;
+  private fadeTimer?: number;
+
+  music(on: boolean, scene: string) {
+    this.musicOn = on;
+    this.musicLevel = scene === 'pause' ? 0.1 : scene === 'ride' ? 0.34 : 0.23;
+    this.updateMusic();
+  }
+
+  private updateMusic() {
+    if (!this.audio) return;
+    const { music, musicBus, context } = this.audio;
+    clearTimeout(this.fadeTimer);
+    const play = this.musicOn && !document.hidden;
+    musicBus.gain.setTargetAtTime(play ? this.musicLevel : 0, context.currentTime, play ? 0.24 : 0.035);
+    if (play && music.paused) void music.play().catch(() => {});
+    else if (!play && !music.paused) {
+      if (document.hidden) music.pause();
+      else this.fadeTimer = window.setTimeout(() => music.pause(), 160);
+    }
+  }
   private nextUpdate = 0;
   private nextAmbient = 0;
   private zone = -1;
@@ -101,6 +131,7 @@ export class RideSound {
       }
       const ctx = this.audio.context;
       if (ctx.state !== 'running') void ctx.resume().catch(() => {});
+      if (this.musicOn && this.audio.music.paused) this.updateMusic();
     } catch {
       // 瀏覽器不支援 Web Audio 時仍可無聲遊玩。
     }

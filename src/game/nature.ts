@@ -15,6 +15,9 @@ function sequence(seed: number) {
 
 // Each layer is a single indexed mesh. Copies of a tree share its buffers and materials.
 class Layer {
+  private sprig = 0;
+  constructor(private readonly reduced = false) {}
+
   private readonly vertices: number[] = [];
   private readonly normals: number[] = [];
   private readonly colors: number[] = [];
@@ -30,6 +33,13 @@ class Layer {
 
   // Parallel transport along the limb keeps each ring connected at the bends.
   wood(path: THREE.Vector3[], radii: number[], sides: number) {
+    if (this.reduced) {
+      if (radii[0] < 0.06) return;
+      sides = 4;
+      const keep = (_: unknown, i: number) => i % 2 === 0 || i === path.length - 1;
+      radii = radii.filter(keep);
+      path = path.filter(keep);
+    }
     const axis = new THREE.Vector3(1, 0, 1);
     let length = 0;
     path.forEach((p, k) => {
@@ -65,6 +75,12 @@ class Layer {
     length: number,
     shade: number,
   ) {
+    // Reuse a subset of the same growing tips at distance. Keep their projected canopy area.
+    if (this.reduced) {
+      if (this.sprig++ % 4 !== 0) return;
+      width *= 1.43;
+      length *= 1.18;
+    }
     const direction = polar(yaw, Math.cos(pitch), Math.sin(pitch));
     const axis = polar(yaw + Math.PI * 0.5, 1, 0).applyAxisAngle(direction, roll);
     const index = this.vertices.length / 3;
@@ -190,8 +206,8 @@ function cedar(seed: number, trunk: Layer, crown: Layer) {
   }
 }
 
-function bank(seed: number) {
-  const flowers = new Layer();
+function bank(seed: number, reduced: boolean) {
+  const flowers = new Layer(reduced);
   const rnd = sequence(seed);
   for (let j = 0; j < 15; j++) {
     const base = new THREE.Vector3(-3.68 + j * 0.52, -0.035, rnd(-0.26, 0.26));
@@ -256,7 +272,7 @@ export function createNature(manager: THREE.LoadingManager) {
   };
 
   // The panorama spans the zenith to 11.25 degrees below the horizon.
-  const sky = new THREE.SphereGeometry(155, 128, 48, Math.PI / 2);
+  const sky = new THREE.SphereGeometry(85, 64, 24, Math.PI / 2);
   sky.scale(-1, 1, 1);
   const uv = sky.getAttribute('uv');
   for (let i = 0; i < uv.count; i++) uv.setY(i, 1 - (1 - uv.getY(i)) / 0.5625);
@@ -272,22 +288,29 @@ export function createNature(manager: THREE.LoadingManager) {
       toneMapped: false,
     }),
   );
+  // Always draw at the far depth, independent of the camera's quality-dependent clipping plane.
+  backdrop.material.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <project_vertex>',
+      '#include <project_vertex>\n gl_Position.z = gl_Position.w;',
+    );
+  };
   backdrop.visible = false;
   backdrop.renderOrder = 50;
 
   return {
     backdrop,
-    tree(kind: number, seed: number) {
-      const trunk = new Layer();
-      const crown = new Layer();
+    tree(kind: number, seed: number, reduced = false) {
+      const trunk = new Layer(reduced);
+      const crown = new Layer(reduced);
       if (kind === 2) cedar(seed, trunk, crown);
       else hardwood(kind, seed, trunk, crown);
       const group = new THREE.Group();
       group.add(trunk.mesh(timber), crown.mesh(foliage));
       return group;
     },
-    shrubs(seed: number) {
-      return bank(seed).mesh(foliage);
+    shrubs(seed: number, reduced = false) {
+      return bank(seed, reduced).mesh(foliage);
     },
   };
 }

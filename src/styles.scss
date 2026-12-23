@@ -633,6 +633,83 @@ main.garage {
   width: 28px;
   height: 28px;
 }
+.custom-color {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin: 16px 0 12px;
+  font-size: 14px;
+  color: #c3cbd0;
+}
+.custom-color strong {
+  color: white;
+  margin-left: 0.6em;
+}
+.swatches {
+  display: flex;
+  gap: 7px;
+}
+.swatches button {
+  position: relative;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  background: var(--swatch);
+  box-shadow: inset 0 0 0 1px #ffffff38;
+  background-clip: padding-box;
+}
+.swatches button[aria-pressed='true'] {
+  border-color: #fff;
+  box-shadow: inset 0 0 0 2px #1e2124;
+}
+.swatches button:last-child {
+  color: #151b1f;
+}
+.swatches button:hover {
+  transform: scale(1.08);
+}
+.swatches v-icon {
+  width: 18px;
+  height: 18px;
+}
+.custom-color + .levels {
+  margin-top: 0;
+}
+@media (max-height: 800px) and (orientation: landscape) {
+  .locker {
+    padding: 20px 24px;
+    max-height: calc(100% - 118px);
+  }
+  .locker h2 {
+    margin-bottom: 14px;
+  }
+  .slots button {
+    padding: 9px 0;
+    gap: 3px;
+  }
+  .levels button {
+    min-height: 46px;
+  }
+  .levels {
+    margin-bottom: 10px;
+  }
+}
+@media (max-width: 760px), (max-height: 640px) {
+  .custom-color {
+    font-size: 13px;
+    margin: 9px 0;
+    gap: 4px;
+  }
+  .swatches {
+    gap: 5px;
+  }
+  .swatches button {
+    width: 32px;
+    height: 32px;
+  }
+}
 .levels {
   display: grid;
   gap: 7px;
@@ -669,7 +746,11 @@ main.garage {
 main.game {
   background: #12171d;
 }
-.game .scene {
+.game .tools .wallet,
+.game .tools .circle {
+  backdrop-filter: none;
+}
+.game .scene:not(.efficient) {
   filter: contrast(1.07) saturate(1.1);
 }
 .game .surface:before {
@@ -704,8 +785,7 @@ main.game {
 .floating b,
 .hints {
   border-radius: 12px;
-  background: #0a1019d4;
-  backdrop-filter: blur(12px);
+  background: #0a1019dd;
   border: var(--line);
 }
 .readings {
@@ -940,7 +1020,7 @@ main.game {
     display: none;
   }
   .locker h2 {
-    font-size: 20px;
+    font-size: 19px;
     margin-bottom: 10px;
   }
 }
@@ -994,7 +1074,7 @@ main.game {
     margin: 7px 0;
   }
   .locker {
-    padding: 15px;
+    padding: 12px 15px;
   }
   .slots button {
     padding: 6px 0;
@@ -1289,6 +1369,45 @@ main.game {
     min-width: 52px;
     font-size: 13px;
     gap: 0;
+  }
+}
+@media (max-height: 870px) and (orientation: portrait) and (max-width: 760px) {
+  .locker h2 {
+    display: none;
+  }
+  .locker {
+    max-height: 52%;
+  }
+  .levels button {
+    min-height: 36px;
+  }
+}
+@media (max-height: 735px) and (orientation: portrait) {
+  .garage .scene {
+    height: 36%;
+    top: 8%;
+  }
+  .rotate {
+    top: 41%;
+  }
+  .locker {
+    max-height: 54%;
+  }
+}
+@media (max-height: 430px) and (orientation: landscape) {
+  .locker {
+    padding: 8px 10px;
+    max-height: calc(100% - 64px);
+  }
+  .custom-color {
+    margin: 4px 0;
+  }
+  .levels {
+    gap: 3px;
+    margin-bottom: 4px;
+  }
+  .levels button {
+    min-height: 29px;
   }
 }
 @media (max-aspect-ratio: 4/5) {

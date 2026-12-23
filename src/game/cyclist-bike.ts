@@ -1,13 +1,11 @@
 import * as T from 'three';
-import { Parts, Point, V, sides, tau, Kit } from './cyclist-mesh';
+import { Parts, Point, V, sides, tau, Kit, Tint, finishes } from './cyclist-mesh';
 
 const rubber = 0x151519,
   carbon = 0x22242a,
   steel = 0x949ca2,
   alloy = 0x41464b;
-const paints = [0x303236, 0xf1f2eb, 0xb82010];
-const accents = [0xff5826, 0x087add, 0xffc460];
-const letters = [0xeceae7, 0x172a40, 0xffd580];
+const accents = [0xf8f4e9, 0x89e4ff, 0xffc460];
 export const pedalY = 0.272,
   pedalZ = 0.084,
   crank = 0.172;
@@ -16,7 +14,7 @@ const zero: Point = [0, 0, 0];
 
 function wheel(root: T.Group, metal: T.Material, rear: boolean, tier: number, rival: boolean) {
   const p = new Parts(rival);
-  const accent = tier === 1 ? accents[1] : letters[tier];
+  const accent = [0xeceae7, 0x087add, 0xffd580][tier];
   const r = [0.276, 0.256, 0.233][tier];
   // 700C 無內胎外胎、胎唇和不同框高的碳纖輪圈
   p.lathe(
@@ -224,7 +222,7 @@ function cockpit(p: Parts) {
   p.oval([0, 0.869, -0.511], [0.024, 0.006, 0.036], 0x789fa7);
 }
 
-function decal(p: Parts, side: number, color: number) {
+function decal(p: Parts, side: number, color: Tint) {
   // 單線字標沿下管延伸
   const letters = [
     [
@@ -270,11 +268,13 @@ function decal(p: Parts, side: number, color: number) {
   }
 }
 
-export function makeBike(root: T.Group, metal: T.Material, kit: Kit, rival: boolean) {
+export function makeBike(root: T.Group, metal: T.Material, kit: Required<Kit>, rival: boolean) {
   const wheels = [false, true].map((rear) => wheel(root, metal, rear, kit.wheels, rival));
-  const p = new Parts(rival),
-    paint = paints[kit.bike],
-    accent = accents[kit.bike];
+  const p = new Parts(rival);
+  const paint = new Tint(finishes[kit.bikeColor]);
+  const lettering = (index: number) => (index === 3 ? 0x18212d : accents[kit.bike]);
+  const accent = new Tint(lettering(kit.bikeColor));
+  const aero = kit.bike * 0.004;
   const crankset = drivetrain(root, p, metal, rival);
   const bb: Point = [0, pedalY, pedalZ];
   const steerer: Point = [0, 0.674, -0.398];
@@ -284,8 +284,8 @@ export function makeBike(root: T.Group, metal: T.Material, kit: Kit, rival: bool
     bb,
     [
       [0, 0.036, 0.044],
-      [0.084, 0.028, 0.046],
-      [0.515, 0.025, 0.039],
+      [0.084, 0.028, 0.048 + aero],
+      [0.515, 0.025, 0.043 + aero],
       [0.618, 0.029, 0.05],
       [0.635, 0.018, 0.018],
     ],
@@ -293,23 +293,27 @@ export function makeBike(root: T.Group, metal: T.Material, kit: Kit, rival: bool
     14,
     V(0, 0.428, -0.481),
   );
-  p.rod(bb, seat, 0.017, paint, 0.017, 1.65, 12);
-  p.rod(seat, top, 0.016, paint, 0.024, 0.75, 12);
+  p.rod(bb, seat, 0.019, paint, 0.018, 1.71 + kit.bike * 0.12, 12);
+  p.rod(seat, top, 0.018, paint, 0.024, 0.88, 12);
   p.oval(seat, [0.018, 0.019, 0.029], paint, 12);
   p.rod(steerer, top, 0.021, paint, 0.027, 1.54, 12);
   p.oval(top, [0.027, 0.012, 0.04], paint, 12, V(0, 0.95, 0.32));
   p.oval(steerer, [0.023, 0.029, 0.034], paint, 12, V(0, 0.95, 0.32));
   p.rod([0, 0.657, -0.406], steerer, 0.023, accent, 0.024, 1.4, 12);
-  p.rod([0, 0.745, 0.229], [0, 0.929, 0.284], 0.012, carbon, 0.011, 1.9, 12);
+  p.rod([0, 0.745, 0.229], [0, 0.929, 0.284], 0.012, paint, 0.011, 1.9, 12);
   p.rod([0, 0.785, 0.241], [0, 0.794, 0.243], 0.013, accent, 0.013, 1.96);
   p.oval([0, 0.925, 0.285], [0.023, 0.016, 0.026], alloy);
   for (const side of sides) {
     const front: Point = [side * 0.051, 0.34, -0.5],
       rear: Point = [side * 0.07, 0.34, 0.5];
     const dropout: Point = [side * 0.034, 0.63, -0.415];
-    p.rod(front, dropout, 0.009, paint, 0.013, 1.73, 10);
+    p.rod(front, dropout, 0.009, paint, 0.013, 1.73 + kit.bike * 0.16, 10);
     p.rod(dropout, steerer, 0.015, paint, 0.021, 1.5, 10);
-    p.rod([side * 0.045, 0.444, -0.47], [side * 0.044, 0.46, -0.465], 0.012, accent, 0.012, 1.73);
+    for (let band = 0; band <= kit.bike; band++) {
+      const y = 0.444 + band * 0.028;
+      const pos = (h: number): Point => [side * (0.051 - (h - 0.34) * 0.059), h, -0.5 + (h - 0.34) * 0.293];
+      p.rod(pos(y), pos(y + 0.014), 0.012, accent, 0.012, 1.78 + kit.bike * 0.16);
+    }
     p.rod(rear, [side * 0.016, 0.651, 0.2], 0.007, paint, 0.009, 1.6);
     p.rod(rear, [side * 0.025, pedalY, pedalZ], 0.009, paint, 0.014, 1.44);
     for (const point of [front, rear]) {
@@ -328,7 +332,14 @@ export function makeBike(root: T.Group, metal: T.Material, kit: Kit, rival: bool
       9,
       6,
     );
-    if (!rival) decal(p, side, letters[kit.bike]);
+    if (!rival) decal(p, side, accent);
+  }
+  if (kit.bike > 0) {
+    for (let i = 0; i <= kit.bike; i++) {
+      const t = 0.055 + 0.053 * i;
+      const along = (s: number): Point => [0, seat[1] + s * 0.054, seat[2] - s * 0.58];
+      p.rod(along(t), along(t + 0.03), 0.021, accent, 0.021, 0.88, 12);
+    }
   }
   p.oval([-0.05, 0.409, -0.48], [0.017, 0.031, 0.018], alloy);
   p.oval([-0.057, 0.367, 0.436], [0.017, 0.019, 0.03], alloy);
@@ -406,5 +417,12 @@ export function makeBike(root: T.Group, metal: T.Material, kit: Kit, rival: bool
   }
   cockpit(p);
   p.mesh(root, metal);
-  return { wheels, crankset };
+  return {
+    wheels,
+    crankset,
+    repaintFrame(index: number) {
+      paint.set(finishes[index]);
+      accent.set(lettering(index));
+    },
+  };
 }

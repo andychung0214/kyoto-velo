@@ -24,6 +24,22 @@ CENTER third: view along Kyoto's Kamogawa river, the Kyoto Tower in distance, a 
 RIGHT third: Fushimi Inari shrine's iconic long tunnel of hundreds of parallel vermilion torii gates close together over a stone path, deep vermilion and orange and black alternating on either side of the trail, beautiful golden light shaft filtering in.
 Make sure all three panels are precisely equally sized and aligned, balanced compositions.
 
+## 森林綠版本
+
+使用內建 ImageGen 更新兩張封面的車架與車衣，保留原本的季節、視角和構圖。
+
+### 橫式封面 `public/kyoto.webp`
+
+A precise photo color change only for the supplied image of our original video game. Change ALL of the red-orange short-sleeved cycling JERSEY of the cyclist to deep, vibrant FOREST GREEN (emerald pine green approx #146044), including both sleeves and the back pockets. Change the visible main tubes of the carbon bicycle FRAME to a rich matching forest green metallic paint. Keep all of the dark black tires and wheels, white helmet, black bib shorts, white shoes and socks exactly intact. The actual game cyclist should continue to have the same athletic build, pose, proportions, lighting and details. No numbers, no text. Preserve the EXACT wide composition, aspect ratio and photoreal cinematic Kyoto spring background, keeping all of the left third in deep shadow for the overlay, all other colors unchanged including red lanterns, warm sunlight on the right, the Yasaka five story pagoda and pink cherry blossoms. No other modifications.
+
+### 直式封面 `public/kyoto-portrait.webp`
+
+A precise color change only for this original game cover portrait. Preserve the precise tall vertical framing. Change ALL the red-orange short sleeved cycling jersey fabric including sleeves and pockets to deep, rich vibrant FOREST GREEN (pine green approx #146044), and the main tubes of the carbon bike frame to matching metallic forest green. Keep the black bib shorts, tires and wheel rims black, helmet white, socks and shoes white just as pictured. Keep every other color and lighting, atmospheric sunlight, lanterns, cherry blossoms, five story pagoda, pose, scale, all details of this lifelike Kyoto background composition including the dark open asphalt stretching across the bottom third of this tall image. No text or UI. Must preserve this same portrait aspect ratio and cinematic photorealism.
+
+## 背景音樂
+
+使用 Sound 製作原創器樂曲〈Higashiyama Tailwind〉，以電鋼琴、撥弦、弦樂和節奏組搭配騎乘。將 96 秒原始錄音的首尾以 8 秒等功率交叉淡化銜接，輸出 88 秒立體聲 MP3 循環音軌，檔案為 `public/kyoto-ride.mp3`。
+
 ## 字型與函式庫
 
 Barlow 與 Barlow Condensed 採用 SIL Open Font License 1.1。Three.js 採用 MIT 授權。授權文字隨靜態資源一併提供。

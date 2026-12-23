@@ -1,12 +1,12 @@
 import * as T from 'three';
-import { Kit, Parts, Point, sides, V } from './cyclist-mesh';
+import { Kit, Parts, Point, sides, V, Tint, finishes } from './cyclist-mesh';
 import { crank, makeBike, pedalY, pedalZ } from './cyclist-bike';
+import { paintColors } from './ride';
 
 const skin = 0xc48562,
   skinShade = 0xa76747,
   graphite = 0x20232b,
   black = 0x14161c;
-const fabric = [0xea4320, 0x0870ce, 0x212228];
 const gear = [0xf6f5ec, 0x1984db, 0x292b32];
 const stripes = [0xfdf9ea, 0x89e4ff, 0xffcc6a];
 const group = (parent: T.Group) => {
@@ -15,16 +15,13 @@ const group = (parent: T.Group) => {
   return node;
 };
 
-function jerseyMaterial(tier: number, rival: boolean) {
-  const canvas = document.createElement('canvas');
-  const scale = rival ? 0.25 : 1;
-  canvas.width = 1024 * scale;
-  canvas.height = 512 * scale;
+function drawJersey(canvas: HTMLCanvasElement, tier: number, index: number) {
+  const scale = canvas.width / 1024;
   const g = canvas.getContext('2d')!;
-  g.scale(scale, scale);
-  const primary = ['#f4481c', '#107ce1', '#27272f'][tier];
-  const shadow = ['#981910', '#0a2751', '#070811'][tier];
-  const accent = ['#fffaf2', '#beefff', '#ffcf7a'][tier];
+  g.setTransform(scale, 0, 0, scale, 0, 0);
+  const primary = paintColors[index].hex;
+  const shadow = ['#072f27', '#530d25', '#10294b', '#d99009'][index];
+  const accent = index === 3 ? '#18212d' : ['#fffaf2', '#beefff', '#ffcf7a'][tier];
   const base = g.createLinearGradient(0, 0, 0, 512);
   base.addColorStop(0, primary);
   base.addColorStop(0.53, primary);
@@ -101,6 +98,32 @@ function jerseyMaterial(tier: number, rival: boolean) {
   g.fillRect(353, 350, 318, 3);
   g.fillRect(465, 458, 94, 6);
   g.fillRect(0, 492, 1024, 6);
+  if (tier > 0) {
+    for (const side of sides) {
+      g.save();
+      g.translate(512, 0);
+      g.scale(side, 1);
+      for (let strip = 0; strip <= tier; strip++) {
+        g.beginPath();
+        g.moveTo(108 + strip * 16, 22);
+        g.lineTo(122 + strip * 16, 22);
+        g.lineTo(205, 115 - strip * 11);
+        g.lineTo(205, 128 - strip * 11);
+        g.fill();
+      }
+      g.restore();
+    }
+    g.fillRect(0, 479, 1024, 4);
+  }
+  if (tier === 2) {
+    g.fillStyle = '#171b22';
+    g.fillRect(350, 358, 324, 65);
+    g.fillStyle = '#ffcf7a';
+    g.font = 'italic bold 28px Arial, sans-serif';
+    g.textAlign = 'center';
+    g.fillText('R A C I N G', 512, 401);
+    g.fillStyle = accent;
+  }
   g.textAlign = 'center';
   g.font = 'italic 1000 78px Arial, sans-serif';
   g.lineWidth = 3;
@@ -120,13 +143,17 @@ function jerseyMaterial(tier: number, rival: boolean) {
   g.fillText('VÉLO', 921, 166);
   g.fillStyle = 'rgba(0,0,0,.07)';
   for (let y = 0; y < 512; y += 4) g.fillRect(0, y, 1024, 1);
+}
+
+function torso(body: T.Group, cloth: T.Material, kit: Required<Kit>, rival: boolean) {
+  const tier = kit.jersey;
+  const canvas = document.createElement('canvas');
+  canvas.width = rival ? 256 : 1024;
+  canvas.height = canvas.width / 2;
+  drawJersey(canvas, tier, kit.jerseyColor);
   const map = new T.CanvasTexture(canvas);
   map.colorSpace = T.SRGBColorSpace;
   map.anisotropy = 4;
-  return new T.MeshStandardMaterial({ map, roughness: 0.84 });
-}
-
-function torso(body: T.Group, cloth: T.Material, tier: number, rival: boolean) {
   const jersey = new Parts(rival),
     p = new Parts(rival);
   jersey.shape(
@@ -155,7 +182,7 @@ function torso(body: T.Group, cloth: T.Material, tier: number, rival: boolean) {
     0xffffff,
     32,
   );
-  jersey.mesh(body, jerseyMaterial(tier, rival));
+  jersey.mesh(body, new T.MeshStandardMaterial({ map, roughness: 0.84 }));
   p.shape(
     [0, 0, 0],
     [
@@ -193,6 +220,10 @@ function torso(body: T.Group, cloth: T.Material, tier: number, rival: boolean) {
   );
   p.rod([0, 0.635, 0], [0, 0.758, 0.018], 0.066, skin, 0.06, 1, 20);
   p.mesh(body, cloth);
+  return (index: number) => {
+    drawJersey(canvas, tier, index);
+    map.needsUpdate = true;
+  };
 }
 
 /** 關節附近逐圈平滑分配轉角，使膝、肘彎曲時仍有連續的皮膚表面。 */
@@ -235,7 +266,7 @@ function flexJoint(mesh: T.Mesh, center: number, span: number) {
   };
 }
 
-function arm(root: T.Group, side: number, cloth: T.Material, tier: number, rival: boolean) {
+function arm(root: T.Group, side: number, cloth: T.Material, tier: number, rival: boolean, fabric: Tint) {
   const upper = new Parts(rival),
     lower = new Parts(rival),
     hand = new Parts(rival);
@@ -256,7 +287,7 @@ function arm(root: T.Group, side: number, cloth: T.Material, tier: number, rival
       [0.35, 0.028, 0.035, -0.005, -side * 0.024],
       [0.355, 0, 0, -0.006, -side * 0.031],
     ],
-    fabric[tier],
+    fabric,
     18,
   );
   upper.shape(
@@ -275,6 +306,17 @@ function arm(root: T.Group, side: number, cloth: T.Material, tier: number, rival
     ],
     stripes[tier],
   );
+  for (let band = 0; band < tier; band++) {
+    const y = 0.104 + band * 0.016;
+    upper.shape(
+      [0, 0, 0],
+      [
+        [y, 0.052, 0.066, -0.001],
+        [y + 0.007, 0.052, 0.066, -0.001],
+      ],
+      stripes[tier],
+    );
+  }
   lower.shape(
     [0, 0, 0],
     [
@@ -475,7 +517,15 @@ function headAndHelmet(body: T.Group, cloth: T.Material, shell: T.Material, tier
   return head;
 }
 
-function leg(root: T.Group, side: number, cloth: T.Material, shell: T.Material, kit: Kit, rival: boolean) {
+function leg(
+  root: T.Group,
+  side: number,
+  cloth: T.Material,
+  shell: T.Material,
+  kit: Kit,
+  rival: boolean,
+  fabric: Tint,
+) {
   const upper = new Parts(rival),
     lower = new Parts(rival),
     shoe = new Parts(rival);
@@ -587,7 +637,7 @@ function leg(root: T.Group, side: number, cloth: T.Material, shell: T.Material, 
       [0.151, 0.042, 0.05, 0.006],
       [0.165, 0.043, 0.052, 0.006],
     ],
-    fabric[kit.jersey],
+    fabric,
   );
   // 鎖鞋、旋鈕、鞋底、扣片與踏板
   shoe.disc([-side * 0.018, 0, 0], 0.076, 0.009, graphite, 10);
@@ -689,17 +739,18 @@ function articulate(
   upper.rotation.x = Math.atan2(endZ - jointZ, endY - jointY);
 }
 
-function assemble(root: T.Group, kit: Kit, rival: boolean) {
+function assemble(root: T.Group, kit: Required<Kit>, rival: boolean) {
   const shell = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.38, metalness: 0.23 });
   const cloth = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 });
-  const { wheels, crankset } = makeBike(root, shell, kit, rival);
+  const { wheels, crankset, repaintFrame } = makeBike(root, shell, kit, rival);
   const body = group(root);
-  torso(body, cloth, kit.jersey, rival);
+  const fabric = new Tint(finishes[kit.jerseyColor]);
+  const repaintTorso = torso(body, cloth, kit, rival);
   const head = headAndHelmet(body, cloth, shell, kit.helmet, rival);
-  const arms = sides.map((side) => arm(root, side, cloth, kit.jersey, rival));
-  const legs = sides.map((side) => leg(root, side, cloth, shell, kit, rival));
+  const arms = sides.map((side) => arm(root, side, cloth, kit.jersey, rival, fabric));
+  const legs = sides.map((side) => leg(root, side, cloth, shell, kit, rival, fabric));
 
-  return (angle: number, roll: number, sprint: number) => {
+  const pose = (angle: number, roll: number, sprint: number) => {
     wheels[0].rotation.x = wheels[1].rotation.x = -roll;
     crankset.rotation.x = -angle;
     const c = Math.cos(angle),
@@ -739,6 +790,14 @@ function assemble(root: T.Group, kit: Kit, rival: boolean) {
       flex(upper.rotation.x - lower.rotation.x);
     }
   };
+  return {
+    pose,
+    repaintFrame,
+    repaintJersey(index: number) {
+      fabric.set(finishes[index]);
+      repaintTorso(index);
+    },
+  };
 }
 
 function clearModel(root: T.Group) {
@@ -758,26 +817,43 @@ function clearModel(root: T.Group) {
 
 export function createCyclist({ rival = false, kit }: { rival?: boolean; kit?: Kit } = {}) {
   const root = new T.Group();
-  let equipped: Kit = kit ? { ...kit } : { bike: 0, wheels: 0, jersey: 0, helmet: 0, shoes: 0 };
-  let pose = assemble(root, equipped, rival);
+  const normalize = (k: Kit): Required<Kit> => {
+    const fallback = rival ? (k.jersey === 1 ? 2 : 1) : 0;
+    const finish = (n?: number) => (n !== undefined && finishes[n] !== undefined ? n : fallback);
+    return { ...k, bikeColor: finish(k.bikeColor), jerseyColor: finish(k.jerseyColor) };
+  };
+  let equipped = normalize(kit ?? { bike: 0, wheels: 0, jersey: 0, helmet: 0, shoes: 0 });
+  let model = assemble(root, equipped, rival);
   let angle = 0.8,
     roll = 0,
     effort = 0;
-  pose(angle, roll, effort);
+  model.pose(angle, roll, effort);
   return {
     root,
     setKit(kit: Kit) {
-      if ((Object.keys(equipped) as (keyof Kit)[]).every((key) => kit[key] === equipped[key])) return;
-      clearModel(root);
-      equipped = { ...kit };
-      pose = assemble(root, equipped, rival);
-      pose(angle, roll, effort);
+      const changed =
+        equipped.bike !== kit.bike ||
+        equipped.wheels !== kit.wheels ||
+        equipped.helmet !== kit.helmet ||
+        equipped.shoes !== kit.shoes ||
+        equipped.jersey !== kit.jersey;
+      if (!changed && equipped.bikeColor === kit.bikeColor && equipped.jerseyColor === kit.jerseyColor) return;
+      const next = normalize(kit);
+      if (changed) {
+        clearModel(root);
+        model = assemble(root, next, rival);
+        model.pose(angle, roll, effort);
+      } else {
+        if (equipped.bikeColor !== next.bikeColor) model.repaintFrame(next.bikeColor);
+        if (equipped.jerseyColor !== next.jerseyColor) model.repaintJersey(next.jerseyColor);
+      }
+      equipped = next;
     },
     animate(crankRadians: number, wheelRadians: number, sprint: number) {
       angle = crankRadians;
       roll = wheelRadians;
       effort = sprint;
-      pose(angle, roll, effort);
+      model.pose(angle, roll, effort);
     },
     dispose() {
       clearModel(root);

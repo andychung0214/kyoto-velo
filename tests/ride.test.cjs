@@ -164,6 +164,35 @@ describe('代幣、裝備與進度', () => {
     expect(upgraded[stat]).toBeGreaterThan(r[stat]);
   });
 
+  test('舊存檔保留裝備與靜音偏好，預設車架和車衣為森林綠', () => {
+    storage.getItem.mockReturnValueOnce(
+      JSON.stringify({
+        sound: false,
+        coins: 128,
+        kit: { bike: 1, jersey: 1 },
+        owned: { bike: 1, jersey: 2 },
+      }),
+    );
+    const p = restore();
+    expect(p.music).toBe(false);
+    expect(p.kit).toMatchObject({ bikeColor: 0, jerseyColor: 0, bike: 1, jersey: 1 });
+    expect(p.coins).toBe(128);
+  });
+
+  test('車架和車衣可分色且不隨等級改變，無效顏色會還原', () => {
+    const p = newProfile();
+    p.coins = 900;
+    p.kit.bikeColor = 1;
+    p.kit.jerseyColor = 3;
+    p.music = false;
+    equip(p, slots[0], 1);
+    equip(p, slots[3], 1);
+    storage.getItem.mockReturnValueOnce(JSON.stringify(p));
+    expect(restore()).toEqual(p);
+    storage.getItem.mockReturnValueOnce(JSON.stringify({ kit: { bikeColor: -1, jerseyColor: 4.1 } }));
+    expect(restore().kit).toMatchObject({ bikeColor: 0, jerseyColor: 0 });
+  });
+
   test('存檔可復原已購裝備、剩餘代幣與個人設定', () => {
     const p = newProfile();
     p.coins = 223;

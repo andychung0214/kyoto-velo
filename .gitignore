@@ -4,6 +4,7 @@
 /test-results
 /playwright-report
 /tmp
+/.studio
 .env*
 *.log
 .DS_Store

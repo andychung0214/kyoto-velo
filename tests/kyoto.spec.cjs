@@ -38,14 +38,14 @@ test('切換音效和配色不會被舊分頁覆寫', async ({ page, context }) 
   await page.goto('./');
   const tab = await context.newPage();
   await tab.goto('./');
-  await button(tab, '關閉音效').waitFor();
-  await button(page, '關閉音效').click();
-  await expect(button(tab, '開啟音效')).toBeVisible();
+  await button(tab, '全部靜音').waitFor();
+  await button(page, '全部靜音').click();
+  await expect(button(tab, '開啟聲音')).toBeVisible();
   await tab.goto('about:blank');
   await button(page, '設定').click();
   await button(page, '倫敦藍').click();
   await page.reload();
-  await expect(button(page, '開啟音效')).toBeVisible();
+  await expect(button(page, '開啟聲音')).toBeVisible();
   expect((await progress(page)).color).toBe(3);
 });
 
@@ -57,19 +57,56 @@ test('旋轉車手、預覽、解鎖、換回原裝及重新載入', async ({ pa
   await page.reload();
   await button(page, '裝備車庫').click();
   await button(page, '旋轉車手').click();
-  await page.getByText('朱紅競速', { exact: false }).click();
+  await expect(button(page, '森林綠')).toHaveAttribute('aria-pressed', 'true');
+  await button(page, '倫敦藍').click();
+  await page.locator('.slots button').filter({ hasText: '車衣' }).click();
+  await expect(button(page, '森林綠')).toHaveAttribute('aria-pressed', 'true');
+  await button(page, '酒紅色').click();
+  await button(page, '聰穎黃').click();
+  await expect(page.locator('.wallet')).toContainText('300');
+  await page.locator('.slots button').filter({ hasText: '公路車' }).click();
+  await expect(button(page, '倫敦藍')).toHaveAttribute('aria-pressed', 'true');
+  await page.getByText('競速碳纖', { exact: false }).click();
   await expect(page.locator('.primary')).toBeDisabled();
-  await page.getByText('冰川白', { exact: false }).click();
+  await page.getByText('破風碳纖', { exact: false }).click();
   await page.locator('.primary').click();
   await expect(page.locator('.wallet')).toContainText('120');
   expect((await progress(page)).kit.bike).toBe(1);
   await page.reload();
   await button(page, '裝備車庫').click();
-  await expect(page.locator('.levels .chosen')).toContainText('冰川白');
-  await page.getByText('石墨碳纖', { exact: false }).click();
+  await expect(page.locator('.levels .chosen')).toContainText('破風碳纖');
+  await page.getByText('耐力碳纖', { exact: false }).click();
   await button(page, '套用裝備').click();
   expect((await progress(page)).coins).toBe(120);
-  expect((await progress(page)).kit.bike).toBe(0);
+  expect((await progress(page)).kit).toMatchObject({ bike: 0, bikeColor: 2, jerseyColor: 3 });
+});
+
+test('配樂在操作後循環播放，音效與音樂能獨立控制', async ({ page }) => {
+  await page.addInitScript(() => {
+    const AudioElement = window.Audio;
+    window.Audio = class extends AudioElement {
+      constructor(...args) {
+        super(...args);
+        window.player = this;
+      }
+    };
+  });
+  await page.goto('./');
+  expect(await page.evaluate(() => !!window.player)).toBe(false);
+  await button(page, '設定').click();
+  await page.waitForFunction(() => window.player?.currentTime > 0.1);
+  expect(await page.evaluate(() => window.player.loop)).toBe(true);
+  await page.getByRole('switch', { name: '背景音樂' }).click();
+  await page.waitForFunction(() => window.player.paused);
+  expect(await progress(page)).toMatchObject({ music: false, sound: true });
+  await page.getByRole('switch', { name: '音效', exact: true }).click();
+  await page.getByRole('switch', { name: '背景音樂' }).click();
+  await page.waitForFunction(() => !window.player.paused);
+  expect(await progress(page)).toMatchObject({ music: true, sound: false });
+  await page.reload();
+  await button(page, '設定').click();
+  await expect(page.getByRole('switch', { name: '背景音樂' })).toBeChecked();
+  await expect(page.getByRole('switch', { name: '音效', exact: true })).not.toBeChecked();
 });
 
 test('實際進入 3D 賽道、收幣、切換視角、暫停、繼續與結算', async ({ page }) => {
