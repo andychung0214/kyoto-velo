@@ -115,8 +115,30 @@ export class World {
   private center = new T.Vector3();
   private pivot = new T.Group();
   private loaded = Promise.resolve();
-  ready() {
-    return this.loaded;
+  private prepared?: Promise<void>;
+  async ready() {
+    await this.loaded;
+    if (this.hardwareAA || this.quality !== 0) return;
+    this.prepared ??= this.prepareFallbacks();
+    await this.prepared;
+  }
+  // 讓顯示卡在起跑前完成兩種低負載材質的編譯，避免首次關閉陰影時停頓。
+  private async prepareFallbacks() {
+    for (const target of [this.frame, null]) {
+      const renderer = this.renderer;
+      const shadows = this.sun.castShadow;
+      const previous = renderer.getRenderTarget();
+      let compiled;
+      try {
+        this.sun.castShadow = renderer.shadowMap.enabled = false;
+        renderer.setRenderTarget(target);
+        compiled = renderer.compileAsync(this.track, this.camera);
+      } finally {
+        this.sun.castShadow = renderer.shadowMap.enabled = shadows;
+        renderer.setRenderTarget(previous);
+      }
+      await compiled;
+    }
   }
   angle = 0.45;
   constructor(private canvas: HTMLCanvasElement) {
