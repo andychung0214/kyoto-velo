@@ -36,7 +36,7 @@
         <div class="metrics">
           <span title="路線距離"><v-icon name="route" />2.4 <small>km</small></span>
           <span title="累積爬升"><v-icon name="climb" />{{ climb }} <small>m</small></span>
-          <span title="途經地標"><v-icon name="pin" />3 <small>地標</small></span>
+          <span title="途經地標"><v-icon name="pin" />{{ sights.length }} <small>地標</small></span>
         </div>
         <button matRipple class="start" (click)="start()">
           <i></i>開始騎乘
@@ -156,7 +156,7 @@
         </div>
         <div class="track">
           <div>
-            <strong>{{ sights[ride.zone].section }}</strong
+            <strong>{{ ride.section }}</strong
             ><b>{{ (ride.s / 1000).toFixed(2) }} <small>/ 2.40 km</small></b>
           </div>
           <div class="progress">
@@ -234,9 +234,7 @@
           @if (page === 'pause') {
             <small class="eyebrow">PAUSED</small>
             <h2>暫停騎乘</h2>
-            <p>
-              {{ sights[ride.zone].section }}　{{ (ride.s / 1000).toFixed(2) }} km　·　{{ clock(ride.elapsed) }}
-            </p>
+            <p>{{ ride.section }}　{{ (ride.s / 1000).toFixed(2) }} km　·　{{ clock(ride.elapsed) }}</p>
             <button matRipple class="primary" (click)="resume()">繼續騎乘 <v-icon name="arrow" /></button>
             <button class="option" (click)="open('settings')">設定</button>
             <button class="option" (click)="open('guide')">操作說明</button>
@@ -264,7 +262,8 @@
     <div class="shade" (click)="close()">
       <section
         class="dialog"
-        [class.wide]="panel === 'route' || panel === 'guide'"
+        [class.wide]="panel === 'guide'"
+        [class.route-book]="panel === 'route'"
         (click)="$event.stopPropagation()"
         role="dialog"
         aria-modal="true"
@@ -278,7 +277,7 @@
             <div class="journal">
               @for (s of sights; track s.name; let i = $index) {
                 <article>
-                  <div class="art" [style.background-position-x.%]="i * 50">
+                  <div class="art" [class.pavilion]="s.art === null" [style.background-position-x.%]="s.art">
                     <span>{{ visited(i) ? '已到訪' : '0' + (i + 1) }}</span>
                   </div>
                   <h3>{{ s.name }}</h3>
@@ -286,7 +285,7 @@
                 </article>
               }
             </div>
-            <p>這條虛構賽道濃縮了京都三地風景。每通過一處地標獲得 30 枚代幣，完騎再得 80 枚。</p>
+            <p>這條虛構賽道串起京都四處地標。每通過一處獲得 30 枚代幣，完騎再得 80 枚。</p>
             <div class="setting">
               @for (m of medals; track m.name) {
                 <span>{{ m.name }}　{{ clock(m.seconds) }}</span>
@@ -327,11 +326,32 @@
               <span>畫質</span>
               <div class="choices">
                 @for (n of [0, 1, 2]; track n) {
-                  <button [class.chosen]="p.quality === n" (click)="p.quality = n; store()">
+                  <button
+                    [class.chosen]="p.quality === n"
+                    [attr.aria-pressed]="p.quality === n"
+                    (click)="setQuality(n)"
+                  >
                     {{ qualities[n] }}
                   </button>
                 }
               </div>
+            </div>
+            <div class="quality-info">
+              @if (page === 'pause') {
+                <span>目前解析度</span><strong>{{ stage.width }} × {{ stage.height }}</strong>
+              } @else {
+                @switch (p.quality) {
+                  @case (0) {
+                    桌機支援 1080p，依效能調整陰影、遠景與解析度。
+                  }
+                  @case (1) {
+                    降低解析度及遠景細節，優先維持流暢度。
+                  }
+                  @case (2) {
+                    保留動態陰影與高解析度，適合效能充足的裝置。
+                  }
+                }
+              }
             </div>
             <div class="setting">
               <span>主題色</span>
@@ -408,7 +428,7 @@
               累積代幣 <b>{{ p.earned }}</b>
             </div>
             <button class="option spread" (click)="open('route')">
-              到訪地標　{{ stampCount }} / 3 <v-icon name="arrow" />
+              到訪地標　{{ stampCount }} / {{ sights.length }} <v-icon name="arrow" />
             </button>
             <p>紀錄和裝備儲存在這台裝置的瀏覽器中。</p>
           }

@@ -1,5 +1,8 @@
 import * as T from 'three';
+import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
+import { FXAAShader } from 'three/addons/shaders/FXAAShader.js';
 import { TireEffects } from './tire-effects';
+import { FrameBudget, compactScreen, graphicsPlan } from './graphics';
 import { createCyclist } from './cyclist';
 import { contact, course, paint, place, point } from './course';
 import { Ride, Kit, clamp } from './ride';
@@ -70,6 +73,19 @@ function cone() {
 }
 export class World {
   private renderer: T.WebGLRenderer;
+  private readonly hardwareAA = compactScreen(innerWidth, innerHeight);
+  private readonly frame = new T.WebGLRenderTarget(1, 1, { colorSpace: T.SRGBColorSpace });
+  private readonly smoothing = new T.ShaderMaterial({
+    ...FXAAShader,
+    uniforms: T.UniformsUtils.clone(FXAAShader.uniforms),
+    fragmentShader: FXAAShader.fragmentShader.replace(
+      'gl_FragColor = ApplyFXAA( tDiffuse, resolution.xy, vUv );',
+      'gl_FragColor = ApplyFXAA( tDiffuse, resolution.xy, vUv );\n#include <colorspace_fragment>',
+    ),
+    depthTest: false,
+    depthWrite: false,
+  });
+  private readonly screen = new FullScreenQuad(this.smoothing);
   private camera = new T.PerspectiveCamera(54, 1, 0.08, 1400);
   private track = new T.Scene();
   private tires = new TireEffects(this.track);
@@ -88,10 +104,8 @@ export class World {
   private low = false;
   private w = 0;
   private h = 0;
-  private loadLevel = 0;
-  private samples = 0;
-  private frameTime = 0;
-  private headroom = 0;
+  private budget = new FrameBudget();
+  private dpr = 0;
   private scratch = new T.Vector3();
   private lightOffset = new T.Vector3(-30, 28, -36);
   private coins: T.Group[] = [];
@@ -108,7 +122,7 @@ export class World {
   constructor(private canvas: HTMLCanvasElement) {
     this.renderer = new T.WebGLRenderer({
       canvas,
-      antialias: true,
+      antialias: this.hardwareAA,
       alpha: true,
       powerPreference: 'high-performance',
     });
@@ -147,46 +161,41 @@ export class World {
     specks.frustumCulled = false;
     this.track.add(specks);
   }
-  // 收集多個影格後才切換解析度，避免偶發延遲造成畫質反覆跳動。
-  private adapt(dt: number) {
-    if (dt <= 0) return;
-    this.samples++;
-    this.frameTime += Math.min(dt, 0.12);
-    if (this.frameTime < 0.8 || this.samples < 9) return;
-    const mean = this.frameTime / this.samples;
-    this.samples = this.frameTime = 0;
-    let level = this.loadLevel;
-    if (mean > 0.044) level += 2;
-    else if (mean > 0.026) level++;
-    else if (mean < 0.0185 && ++this.headroom >= 7) level--;
-    if (mean >= 0.0185) this.headroom = 0;
-    level = clamp(level, 0, 3);
-    if (level !== this.loadLevel) {
-      this.loadLevel = level;
-      this.headroom = 0;
-      this.quality = -1;
-    }
-  }
-  private size(quality: number) {
+  private size(quality: number, dt = 0) {
     const w = this.canvas.clientWidth || innerWidth,
       h = this.canvas.clientHeight || innerHeight;
-    if (this.w === w && this.h === h && quality === this.quality) return;
-    this.quality = quality;
-    const mobile = w < 700 || (h < 600 && w < 980);
-    const level = quality === 2 ? 0 : quality === 1 ? 2 : Math.max(mobile ? 2 : 0, this.loadLevel);
-    this.low = level >= 2;
-    this.canvas.classList.toggle('efficient', this.low);
+    const changed = w !== this.w || h !== this.h || quality !== this.quality || this.dpr !== devicePixelRatio;
+    if (changed) this.budget.reset();
+    if (!changed && (quality !== 0 || !this.budget.sample(dt, compactScreen(w, h)))) return;
     this.w = w;
     this.h = h;
+    this.dpr = devicePixelRatio;
+    this.quality = quality;
+    const plan = graphicsPlan(w, h, this.dpr, quality, this.budget.level);
+    this.low = plan.low;
+    this.canvas.classList.toggle('efficient', !plan.shadows);
     this.camera.aspect = w / h;
-    const pixelBudget = quality === 2 ? 3200000 : [1650000, 1050000, 640000, 365000][level];
-    const ratio = Math.min(devicePixelRatio, Math.sqrt(pixelBudget / (w * h)));
-    this.renderer.setDrawingBufferSize(w, h, ratio);
+    if (changed || this.renderer.getPixelRatio() !== plan.ratio)
+      this.renderer.setDrawingBufferSize(w, h, plan.ratio);
     this.track.fog = new T.Fog(0xe9dfd8, this.low ? 48 : 70, this.low ? 177 : 212);
     this.camera.far = this.low ? 180 : 218;
-    this.sun.castShadow = !this.low;
-    this.renderer.shadowMap.enabled = !this.low;
-    this.particles.setDrawRange(0, this.low ? 78 : 220);
+    this.sun.castShadow = this.renderer.shadowMap.enabled = plan.shadows;
+    this.particles.setDrawRange(0, plan.particles);
+  }
+  // 桌機的邊緣平滑只需一次全螢幕處理，避免在每個像素上進行四次取樣。
+  private draw(scene: T.Scene) {
+    if (this.hardwareAA || (this.low && scene === this.track)) {
+      this.renderer.render(scene, this.camera);
+      return;
+    }
+    const { width, height } = this.canvas;
+    this.frame.setSize(width, height);
+    this.renderer.setRenderTarget(this.frame);
+    this.renderer.render(scene, this.camera);
+    this.renderer.setRenderTarget(null);
+    this.smoothing.uniforms['tDiffuse'].value = this.frame.texture;
+    this.smoothing.uniforms['resolution'].value.set(1 / width, 1 / height);
+    this.screen.render(this.renderer);
   }
   display(kit: Kit, quality: number) {
     this.size(quality);
@@ -202,7 +211,7 @@ export class World {
     this.camera.position.set(Math.max(3.42, 4.3 / this.camera.aspect), 1.22, 0);
     this.camera.lookAt(0, 0.79, 0);
     this.camera.updateProjectionMatrix();
-    this.renderer.render(this.studio, this.camera);
+    this.draw(this.studio);
   }
   private setup(ride: Ride) {
     this.lastRide = ride;
@@ -235,8 +244,7 @@ export class World {
   }
   render(r: Ride, dt: number) {
     if (r !== this.lastRide) this.setup(r);
-    if (r.p.quality === 0) this.adapt(dt);
-    this.size(r.p.quality);
+    this.size(r.p.quality, dt);
     const s = r.s,
       x = r.x,
       time = r.elapsed,
@@ -333,6 +341,6 @@ export class World {
       pos.setXYZ(i, p.x, p.y, p.z);
     }
     pos.needsUpdate = true;
-    this.renderer.render(this.track, cam);
+    this.draw(this.track);
   }
 }

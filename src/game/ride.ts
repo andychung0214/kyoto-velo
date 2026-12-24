@@ -1,8 +1,42 @@
 export const distance = 2400;
+// 集章使用固定的位元值，新增途經地標時保留原有紀錄。
 export const sights = [
-  { name: '八坂塔', section: '東山', at: 128, caption: '暖光穿過木格窗，五重塔從町家屋頂間探出。' },
-  { name: '鴨川', section: '鴨川河畔', at: 1200, caption: '沿著櫻花堤岸滑行，隔著水面尋找京都塔。' },
-  { name: '伏見稻荷大社', section: '伏見稻荷', at: 2112, caption: '保留最後一段體力，在朱紅鳥居下全力衝線。' },
+  {
+    name: '八坂塔',
+    section: '東山',
+    start: 0,
+    at: 128,
+    stamp: 1,
+    art: 0,
+    caption: '暖光穿過木格窗，五重塔從町家屋頂間探出。',
+  },
+  {
+    name: '鴨川',
+    section: '鴨川河畔',
+    start: 800,
+    at: 1200,
+    stamp: 2,
+    art: 50,
+    caption: '沿著櫻花堤岸滑行，隔著水面尋找京都塔。',
+  },
+  {
+    name: '金閣寺',
+    section: '金閣寺',
+    start: 1550,
+    at: 1640,
+    stamp: 8,
+    art: null,
+    caption: '沿著鏡湖池轉彎，金色樓閣與屋頂的鳳凰映入眼簾。',
+  },
+  {
+    name: '伏見稻荷大社',
+    section: '伏見稻荷',
+    start: 1760,
+    at: 2112,
+    stamp: 4,
+    art: 100,
+    caption: '保留最後一段體力，在朱紅鳥居下全力衝線。',
+  },
 ];
 export const slots = [
   {
@@ -309,6 +343,10 @@ export class Ride {
     x: i % 2 ? -1.65 : 1.65,
     speed: 6.3 + (i % 3) * 0.81,
   }));
+  get section() {
+    for (let i = sights.length - 1; i > 0; i--) if (this.s >= sights[i].start) return sights[i].section;
+    return sights[0].section;
+  }
   get zone() {
     return zoneAt(this.s);
   }
@@ -491,7 +529,7 @@ export class Ride {
     if (this.gates < sights.length && this.s >= sights[this.gates].at) {
       this.reward(30);
       this.notify(sights[this.gates].name + '  ＋30', 2.8);
-      this.p.stamps |= 1 << this.gates++;
+      this.p.stamps |= sights[this.gates++].stamp;
       this.event('gate');
     }
     if (this.s >= distance) {

@@ -451,6 +451,31 @@ describe('代幣、裝備與進度', () => {
 });
 
 describe('完整路線與完騎紀錄', () => {
+  test('舊進度保留伏見稻荷印章，首次通過金閣寺時只加一次 30 枚代幣', () => {
+    storage.getItem.mockReturnValueOnce(JSON.stringify({ stamps: 7, coins: 94 }));
+    const p = restore();
+    expect(sights.filter((site) => p.stamps & site.stamp).map((site) => site.name)).toEqual([
+      '八坂塔',
+      '鴨川',
+      '伏見稻荷大社',
+    ]);
+    const r = new Ride(p, jest.fn());
+    r.items = [];
+    r.s = 1639.99;
+    r.speed = 10;
+    r.gates = 2;
+    expect(r.section).toBe('金閣寺');
+    r.advance(dt, neutral);
+    r.advance(dt, neutral);
+    expect(r.message).toContain('金閣寺');
+    expect(r.gates).toBe(3);
+    expect(r.earned).toBe(30);
+    expect(p.coins).toBe(124);
+    expect(p.stamps).toBe(15);
+    r.s = 1770;
+    expect(r.section).toBe('伏見稻荷');
+  });
+
   test('一路自動踩踏可通過所有地標，獎勵、總里程與完騎時間只結算一次', () => {
     const events = [];
     const p = newProfile();

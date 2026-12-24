@@ -43,3 +43,9 @@ A precise color change only for this original game cover portrait. Preserve the 
 ## 字型與函式庫
 
 Barlow 與 Barlow Condensed 採用 SIL Open Font License 1.1。Three.js 採用 MIT 授權。授權文字隨靜態資源一併提供。
+
+## 金閣寺與鏡湖池
+
+`src/game/pavilion.ts` 建構三層金閣、檜皮色屋頂、迴廊與鳳凰。建築與庭園特徵參考[金閣寺官方導覽](https://www.shokoku-ji.jp/en/kinkakuji/guide/)。遊戲將池畔移至虛構賽道旁，並為騎乘視角調整建築位置與尺寸。
+
+`public/kinkaku.webp` 是在遊戲場景內拍攝的地標卡片。取景位置在賽道 1,622 公尺處，鏡頭朝向金閣，使用 35 度垂直視角與 800 × 960 像素的直式構圖。

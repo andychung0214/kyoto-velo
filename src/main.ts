@@ -87,7 +87,7 @@ export class App {
     return sights.filter((_, i) => this.visited(i)).length;
   }
   visited(i: number) {
-    return !!(this.p.stamps & (1 << i));
+    return !!(this.p.stamps & sights[i].stamp);
   }
   constructor() {
     this.sound.enable(this.p.sound);
@@ -95,6 +95,11 @@ export class App {
   }
   store() {
     this.stored = save(this.p);
+  }
+  setQuality(quality: number) {
+    this.p.quality = quality;
+    this.store();
+    this.redraw();
   }
   audio(setting?: 'music' | 'sound') {
     if (setting) this.p[setting] = !this.p[setting];
@@ -318,7 +323,10 @@ export class App {
   }
   redraw() {
     if (this.page === 'garage') this.world?.display(this.kit, this.p.quality);
-    if (this.page === 'pause') this.world?.render(this.ride, 0);
+    if (this.page === 'pause') {
+      this.world?.render(this.ride, 0);
+      this.change.markForCheck();
+    }
   }
   pause() {
     if (this.page !== 'ride') return;

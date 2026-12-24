@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { kyotoAtlas, randomSource, surface as s } from './kyoto-atlas';
 import { Architecture, sides } from './kyoto-geometry';
+import { pavilion } from './pavilion';
 import { pagoda, torii, tower } from './kyoto-landmarks';
 
 const ink = 0x272425,
@@ -374,11 +375,9 @@ function shrineHall(m: Architecture, seed: number) {
 }
 
 export function createKyoto() {
-  const material = new THREE.MeshStandardMaterial({
+  const material = new THREE.MeshLambertMaterial({
     map: kyotoAtlas(),
     vertexColors: true,
-    roughness: 0.83,
-    metalness: 0.025,
   });
   const templates = new Map<string, THREE.Mesh>();
 
@@ -414,6 +413,7 @@ export function createKyoto() {
     return copy('landmark-' + kind, (m) => {
       if (kind === 0) pagoda(m);
       else if (kind === 1) tower(m);
+      else if (kind === 4) pavilion(m);
       else torii(m, kind === 3);
     });
   }

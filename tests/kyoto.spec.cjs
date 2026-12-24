@@ -26,12 +26,29 @@ test('桌機、平板、手機與橫向窄螢幕能瀏覽選單和路線', async
     expect(box.y + box.height).toBeLessThan((await page.locator('nav').boundingBox()).y);
     expect(await page.locator('nav').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
     await button(page, '路線資訊').click();
-    await expect(page.locator('.journal h3')).toHaveText(['八坂塔', '鴨川', '伏見稻荷大社']);
+    await expect(page.locator('.journal h3')).toHaveText(['八坂塔', '鴨川', '金閣寺', '伏見稻荷大社']);
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toHaveCount(0);
   }
   await button(page, '操作說明').click();
   await expect(page.getByRole('dialog')).toContainText('衝刺');
+});
+
+test('三個舊印章沿用原本的地標，金閣寺卡片能載入', async ({ page }) => {
+  await page.addInitScript(() =>
+    localStorage.setItem('velo-kyoto-v1', JSON.stringify({ stamps: 7, music: false, sound: false })),
+  );
+  await page.goto('./');
+  await button(page, '路線資訊').click();
+  await expect(page.locator('.journal .art span')).toHaveText(['已到訪', '已到訪', '03', '已到訪']);
+  expect(
+    await page.locator('.pavilion').evaluate(async (card) => {
+      const image = new Image();
+      image.src = getComputedStyle(card).backgroundImage.match(/url\("(.+?)"\)/)[1];
+      await image.decode();
+      return image.naturalWidth;
+    }),
+  ).toBeGreaterThanOrEqual(600);
 });
 
 test('切換音效和配色不會被舊分頁覆寫', async ({ page, context }) => {
@@ -137,6 +154,54 @@ test('實際進入 3D 賽道、收幣、切換視角、暫停、繼續與結算'
   await button(page, '騎乘紀錄').click();
   await expect(page.getByRole('dialog')).toContainText('累積里程');
   expect(errors).toEqual([]);
+});
+
+test('桌機自動畫質首幀與高畫質使用原生 1920×1080，縮小視窗後符合 1280×720', async ({ page }) => {
+  test.setTimeout(180000);
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.goto('./');
+  // 騎乘資訊首次出現時，第 1 幀已繪製完畢。立即記錄實際像素，避免輪詢時自動降階。
+  const capture = await page.locator('canvas.scene').evaluateHandle((canvas) => {
+    const read = () => {
+      const gl = canvas.getContext('webgl2');
+      return {
+        canvas: [canvas.width, canvas.height],
+        buffer: [gl.drawingBufferWidth, gl.drawingBufferHeight],
+      };
+    };
+    const state = { first: null, read };
+    const observer = new MutationObserver(() => {
+      if (!document.querySelector('.hud')) return;
+      observer.disconnect();
+      state.first = read();
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    return state;
+  });
+  const fullHD = { canvas: [1920, 1080], buffer: [1920, 1080] };
+  const currentSize = () => capture.evaluate((state) => state.read());
+  await button(page, '開始騎乘').click();
+  await expect(page.locator('.hud')).toBeVisible({ timeout: 90000 });
+  await page.keyboard.press('p');
+  expect(await capture.evaluate((state) => state.first)).toEqual(fullHD);
+  await button(page, '設定').click();
+  await expect(button(page, '自動')).toHaveClass(/\bchosen\b/);
+  await button(page, '流暢').click();
+  await expect(page.locator('.quality-info')).toContainText('1280 × 720');
+  await button(page, '高畫質').click();
+  await expect(button(page, '高畫質')).toHaveClass(/\bchosen\b/);
+  await expect(page.locator('.quality-info')).toContainText('1920 × 1080');
+  await page.keyboard.press('Escape');
+  await button(page, '繼續騎乘').click();
+  await expect(page.locator('.hud')).toBeVisible();
+  // 先等高畫質生效，再暫停以減少軟體繪圖負擔。暫停期間視窗縮放仍會觸發重繪。
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => resolve())));
+  await page.keyboard.press('p');
+  await expect(button(page, '繼續騎乘')).toBeVisible();
+  expect(await currentSize()).toEqual(fullHD);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await expect.poll(currentSize).toEqual({ canvas: [1280, 720], buffer: [1280, 720] });
+  await capture.dispose();
 });
 
 const technique = (page, key) => page.locator(`.techniques button[data-key="Key${key}"]`);

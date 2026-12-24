@@ -421,6 +421,23 @@ h2 {
   border-top: var(--line);
   gap: 6px;
 }
+.quality-info {
+  color: #c9ced3;
+  display: flex;
+  justify-content: space-between;
+  font-size: 13px;
+  margin: 0 0 14px;
+  line-height: 1.5;
+  strong {
+    color: #fff;
+    font-variant-numeric: tabular-nums;
+  }
+}
+@media (max-width: 760px) {
+  .quality-info {
+    display: none;
+  }
+}
 .setting b {
   font-size: 19px;
 }
@@ -503,9 +520,12 @@ kbd {
 .dialog.wide {
   width: min(100%, 790px);
 }
+.dialog.route-book {
+  width: min(100%, 1020px);
+}
 .journal {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 22px;
 }
 .art {
@@ -514,6 +534,9 @@ kbd {
   height: clamp(144px, 30vh, 264px);
   padding: 10px;
   overflow: hidden;
+}
+.art.pavilion {
+  background: var(--pavilion) center/cover;
 }
 .art span {
   background: #090f15cc;
@@ -1171,7 +1194,7 @@ main.game {
     gap: 11px;
   }
   .art {
-    height: 31vw;
+    height: 21vw;
   }
   .hud .tools {
     top: 15px;

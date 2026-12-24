@@ -21,7 +21,7 @@ export function point(s: number, x = 0, y = 0, target = new T.Vector3()) {
   return p;
 }
 
-export function place(o: T.Object3D, s: number, x = 0, y = 0, angle = 0, tilt = false) {
+export function place<O extends T.Object3D>(o: O, s: number, x = 0, y = 0, angle = 0, tilt = false) {
   point(s, x, y, o.position);
   o.rotation.set(tilt ? Math.atan(grade(s)) : 0, -turn(s), 0, 'YXZ');
   if (angle) o.rotateY(angle);
@@ -114,7 +114,8 @@ function paving(kind: 'asphalt' | 'stone' | 'river' | 'soil') {
       }
     }
   });
-  return new T.MeshStandardMaterial({ map, roughness: water ? 0.32 : 0.95 });
+  if (road) map.anisotropy = 8;
+  return water ? new T.MeshStandardMaterial({ map, roughness: 0.32 }) : new T.MeshLambertMaterial({ map });
 }
 
 function ribbon(
@@ -128,6 +129,7 @@ function ribbon(
   h2 = h1,
   repeat = 8,
   across = 1,
+  levelWater?: number,
 ) {
   const points: number[] = [],
     uv: number[] = [],
@@ -135,7 +137,10 @@ function ribbon(
   const steps = Math.ceil((end - start) / 2);
   for (let j = 0; j <= steps; j++) {
     const s = start + ((end - start) * j) / steps;
-    points.push(...point(s, x1, h1).toArray(), ...point(s, x2, h2).toArray());
+    const left = point(s, x1, h1),
+      right = point(s, x2, h2);
+    if (levelWater !== undefined) left.y = right.y = levelWater;
+    points.push(...left.toArray(), ...right.toArray());
     uv.push(0, s / repeat, across, s / repeat);
     const k = j * 2;
     if (j > 0) triangles.push(k - 2, k - 1, k, k - 1, k + 1, k);
@@ -224,6 +229,7 @@ interface Prop {
   distant: T.InstancedMesh[];
 }
 
+const pondLevel = -1.48;
 export function course(scene: T.Scene, manager: T.LoadingManager) {
   const kyoto = createKyoto(),
     nature = createNature(manager),
@@ -235,9 +241,16 @@ export function course(scene: T.Scene, manager: T.LoadingManager) {
     stone = paving('stone'),
     water = paving('river'),
     grass = paving('soil');
-  const curb = new T.MeshStandardMaterial({ color: 0x8a8076, side: T.DoubleSide });
-  const wall = new T.MeshStandardMaterial({ color: 0x6b6054, side: T.DoubleSide });
-  const paintWhite = new T.MeshStandardMaterial({ color: 0xe5dfca });
+  const pond = new T.MeshBasicMaterial({
+    map: water.map,
+    color: 0x99c8b1,
+    transparent: true,
+    opacity: 0.57,
+    depthWrite: false,
+  });
+  const curb = new T.MeshLambertMaterial({ color: 0x8a8076, side: T.DoubleSide });
+  const wall = new T.MeshLambertMaterial({ color: 0x6b6054, side: T.DoubleSide });
+  const paintWhite = new T.MeshLambertMaterial({ color: 0xe5dfca });
   const rail = new T.MeshStandardMaterial({ color: 0x483f36, roughness: 0.6, side: T.DoubleSide });
   const post = new T.Mesh(new T.BoxGeometry(0.115, 1.04, 0.115), rail);
   post.castShadow = true;
@@ -251,6 +264,8 @@ export function course(scene: T.Scene, manager: T.LoadingManager) {
       if (!(part instanceof T.Mesh)) return;
       // The most frequent prop is a railing post every 3.2 m, over a window of at most 260 m.
       const draw = new T.InstancedMesh(part.geometry, part.material, 96);
+      // 先繪製不透明建築，再處理有透明裁切的葉片。
+      if (part.material.alphaTest > 0) draw.renderOrder = shadows ? 2 : 3;
       draw.castShadow = shadows && part.castShadow;
       draw.receiveShadow = shadows && part.receiveShadow;
       draw.instanceMatrix.setUsage(T.DynamicDrawUsage);
@@ -320,11 +335,72 @@ export function course(scene: T.Scene, manager: T.LoadingManager) {
       const left = side < 0,
         angle = (-side * Math.PI) / 2;
       const river = zone === 1 && left;
+      const lake = left && start === 1600;
       const shoulder = side * 3.78;
       ribbon(group, paintWhite, start, end, shoulder - 0.058, shoulder + 0.058, 0.009);
       ribbon(group, curb, start, end, side * 4.2, side * 4.2, 0, 0.155);
       ribbon(group, stone, start, end, left ? -6.6 : 4.2, left ? -4.2 : 6.6, 0.155, 0.155, 4);
-      if (!river) ribbon(group, grass, start, end, left ? -76 : 6.6, left ? -6.6 : 76, 0.137, 0.137, 6, 11);
+      if (lake) {
+        ribbon(group, wall, start, end, -6.6, -6.6, -7, 0.155);
+        ribbon(group, pond, start, end, -55, -6.6, 0, 0, 8, 4, pondLevel);
+        ribbon(group, rail, start, end, -6.08, -6.08, 0.54, 0.62);
+        ribbon(group, rail, start, end, -6.135, -6.025, 0.62);
+        for (let pos = start; pos < end; pos += 3.2)
+          addProp(props, 'post', () => post, pos, -6.08, 0.38, 0, false, 0.53);
+        // 湖畔兩側的斜坡銜接池水，避免看見懸空的地形截面。
+        for (const sign of [-1, 1]) {
+          const bank = sign > 0 ? end : start;
+          const lip = bank - sign * (sign > 0 ? 8 : 2);
+          const edge = [
+            point(bank, -55, 0.156),
+            point(bank, -6.6, 0.15),
+            point(lip, -6.6, 0),
+            point(lip, -55, 0),
+          ];
+          edge[2].y = edge[3].y = pondLevel - 0.22;
+          const bankGeo = new T.BufferGeometry();
+          bankGeo.setAttribute(
+            'position',
+            new T.Float32BufferAttribute(
+              edge.flatMap((v) => v.toArray()),
+              3,
+            ),
+          );
+          bankGeo.setAttribute('uv', new T.Float32BufferAttribute([0, 1, 10, 1, 10, 0, 0, 0], 2));
+          bankGeo.setIndex(sign > 0 ? [0, 3, 1, 1, 3, 2] : [0, 1, 3, 1, 2, 3]);
+          bankGeo.computeVertexNormals();
+          const bankMesh = new T.Mesh(bankGeo, grass);
+          bankMesh.receiveShadow = true;
+          group.add(bankMesh);
+        }
+        ribbon(group, grass, start, end, -92, -55, 0.16, 0.16, 7, 6);
+        ribbon(group, wall, start, end, -55, -55, 0.16, -7);
+        for (let pos = start + 3; pos < end; pos += 6) {
+          addProp(
+            props,
+            't21',
+            (reduced) => nature.tree(2, 1, reduced),
+            pos,
+            -57,
+            0.1,
+            pos,
+            false,
+            1.4 + 0.4 * Math.sin(pos),
+          );
+          addProp(
+            props,
+            't12',
+            (reduced) => nature.tree(1, 2, reduced),
+            pos + 3,
+            -62,
+            0.1,
+            pos * 3,
+            false,
+            1.84,
+          );
+        }
+      } else if (!river)
+        ribbon(group, grass, start, end, left ? -76 : 6.6, left ? -6.6 : 76, 0.137, 0.137, 6, 11);
       if (river) {
         ribbon(group, wall, start, end, -6.6, -6.6, -3.8, 0.155);
         ribbon(group, water, start, end, -58, -6.6, -3.5, -3.5, 10, 3);
@@ -341,6 +417,26 @@ export function course(scene: T.Scene, manager: T.LoadingManager) {
         }
       }
       for (let s = start + 4; s < end; s += 8) {
+        if (lake) {
+          if (s < 1610 || s > 1650)
+            addProp(props, 's1', (reduced) => nature.shrubs(1, reduced), s, -5.74, 0.155, angle, true);
+          const bankX = -8.4 - (s - start) * 0.58;
+          addProp(
+            props,
+            't20',
+            (reduced) => nature.tree(2, 0, reduced),
+            1681,
+            bankX,
+            0.08,
+            s,
+            false,
+            1.2 + 0.18 * Math.sin(s),
+          );
+          addProp(props, 't12', (reduced) => nature.tree(1, 2, reduced), 1686, bankX - 2, 0.08, s, false, 1.32);
+          addProp(props, 's0', (reduced) => nature.shrubs(0, reduced), 1679.84, bankX, 0.05, 0, false, 1.28);
+          continue;
+        }
+        if (left && start === 1680 && s < 1696) continue;
         if (river && Math.abs(s - 1290) < 15) continue;
         const forest = (s > 1800 && s < 2000) || s > 2080 || (s > 498 && s < 586);
         const nearPagoda = s < 158 && left === false;
@@ -423,8 +519,26 @@ export function course(scene: T.Scene, manager: T.LoadingManager) {
   const pagoda = place(kyoto.landmark(0), sights[0].at, 17, 0.4);
   const tower = place(kyoto.landmark(1), sights[1].at + 90, -73, 0.1);
   tower.scale.setScalar(0.52);
-  const gate = place(kyoto.landmark(2), sights[2].at, 0, 0.13, 0, true);
-  fixed.add(pagoda, tower, gate);
+  const shrine = sights[3].at;
+  const gate = place(kyoto.landmark(2), shrine, 0, 0.13, 0, true);
+  const golden = place(kyoto.landmark(4), sights[2].at + 24, -23, 0, 1.14);
+  golden.position.y = pondLevel;
+  // 以金箔的暖反光提亮背光面，保留木造一樓的深色。
+  if (golden.material instanceof T.MeshLambertMaterial) {
+    const gilded = golden.material.clone();
+    gilded.emissive.setHex(0x442300);
+    gilded.emissiveIntensity = 0.42;
+    golden.material = gilded;
+  }
+  // 倒影共用同一份幾何資料，以半透明池面混合，不需第二次繪製整個場景。
+  const reflection = new T.Mesh(
+    golden.geometry,
+    new T.MeshBasicMaterial({ vertexColors: true, color: 0xd5bb82 }),
+  );
+  reflection.position.copy(golden.position);
+  reflection.quaternion.copy(golden.quaternion);
+  reflection.scale.y = -1;
+  fixed.add(pagoda, tower, golden, reflection, gate);
   const mini = kyoto.landmark(3);
   const gates: Prop[] = [];
   for (let s = 2144; s < 2370; s += 4) {
@@ -471,10 +585,11 @@ export function course(scene: T.Scene, manager: T.LoadingManager) {
     const first = Math.floor(s / step) - 1;
     const last = Math.min(31, Math.floor((s + ahead) / step));
     if (prepared < warm.length && active >= (prepared + 1) * 6) warm[prepared++]();
-    fixed.visible = s < 230 || s + ahead >= sights[2].at || (s > 930 && s < 1370);
+    golden.visible = reflection.visible = s + ahead >= sights[2].at && s < sights[2].at + 74;
+    fixed.visible = s < 230 || s + ahead >= shrine || (s > 930 && s < 1370) || golden.visible;
     pagoda.visible = s < 230;
     tower.visible = s > 930 && s < 1370;
-    gate.visible = s + ahead >= sights[2].at && s < sights[2].at + 30;
+    gate.visible = s + ahead >= shrine && s < shrine + 30;
     for (const draw of draws) draw.count = 0;
     function collect(props: Prop[]) {
       for (const prop of props) {
@@ -500,6 +615,8 @@ export function course(scene: T.Scene, manager: T.LoadingManager) {
     for (const draw of draws) {
       draw.visible = draw.count > 0;
       if (draw.visible) {
+        draw.instanceMatrix.clearUpdateRanges();
+        draw.instanceMatrix.addUpdateRange(0, draw.count * 16);
         draw.instanceMatrix.needsUpdate = true;
         draw.computeBoundingSphere();
       }
