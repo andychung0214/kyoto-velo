@@ -269,17 +269,31 @@ function decal(p: Parts, side: number, color: Tint) {
 }
 
 export function makeBike(root: T.Group, metal: T.Material, kit: Required<Kit>, rival: boolean) {
-  const wheels = [false, true].map((rear) => wheel(root, metal, rear, kit.wheels, rival));
-  const p = new Parts(rival);
+  const bb: Point = [0, pedalY, pedalZ];
+  const steerer: Point = [0, 0.674, -0.398];
+  const top: Point = [0, 0.807, -0.349];
+  const seat: Point = [0, 0.753, 0.231];
+  // 以前叉上管為軸，讓前輪、煞車、車把與雙手一起轉向。
+  const column = new T.Group();
+  column.position.set(...steerer);
+  const axisOfSteering = V(...top)
+    .sub(column.position)
+    .normalize();
+  const handlebars = new T.Group();
+  handlebars.position.copy(column.position).negate();
+  column.add(handlebars);
+  root.add(column);
+  const wheels = [
+    wheel(handlebars, metal, false, kit.wheels, rival),
+    wheel(root, metal, true, kit.wheels, rival),
+  ];
+  const p = new Parts(rival),
+    fork = new Parts(rival);
   const paint = new Tint(finishes[kit.bikeColor]);
   const lettering = (index: number) => (index === 3 ? 0x18212d : accents[kit.bike]);
   const accent = new Tint(lettering(kit.bikeColor));
   const aero = kit.bike * 0.004;
   const crankset = drivetrain(root, p, metal, rival);
-  const bb: Point = [0, pedalY, pedalZ];
-  const steerer: Point = [0, 0.674, -0.398];
-  const top: Point = [0, 0.807, -0.349];
-  const seat: Point = [0, 0.753, 0.231];
   p.shape(
     bb,
     [
@@ -307,18 +321,21 @@ export function makeBike(root: T.Group, metal: T.Material, kit: Required<Kit>, r
     const front: Point = [side * 0.051, 0.34, -0.5],
       rear: Point = [side * 0.07, 0.34, 0.5];
     const dropout: Point = [side * 0.034, 0.63, -0.415];
-    p.rod(front, dropout, 0.009, paint, 0.013, 1.73 + kit.bike * 0.16, 10);
-    p.rod(dropout, steerer, 0.015, paint, 0.021, 1.5, 10);
+    fork.rod(front, dropout, 0.009, paint, 0.013, 1.73 + kit.bike * 0.16, 10);
+    fork.rod(dropout, steerer, 0.015, paint, 0.021, 1.5, 10);
     for (let band = 0; band <= kit.bike; band++) {
       const y = 0.444 + band * 0.028;
       const pos = (h: number): Point => [side * (0.051 - (h - 0.34) * 0.059), h, -0.5 + (h - 0.34) * 0.293];
-      p.rod(pos(y), pos(y + 0.014), 0.012, accent, 0.012, 1.78 + kit.bike * 0.16);
+      fork.rod(pos(y), pos(y + 0.014), 0.012, accent, 0.012, 1.78 + kit.bike * 0.16);
     }
     p.rod(rear, [side * 0.016, 0.651, 0.2], 0.007, paint, 0.009, 1.6);
     p.rod(rear, [side * 0.025, pedalY, pedalZ], 0.009, paint, 0.014, 1.44);
-    for (const point of [front, rear]) {
-      p.disc(point, 0.021, 0.016, carbon);
-      p.disc(point, 0.023, 0.006, steel, 8);
+    for (const [part, point] of [
+      [fork, front],
+      [p, rear],
+    ] as const) {
+      part.disc(point, 0.021, 0.016, carbon);
+      part.disc(point, 0.023, 0.006, steel, 8);
     }
     p.bend(
       [
@@ -341,7 +358,7 @@ export function makeBike(root: T.Group, metal: T.Material, kit: Required<Kit>, r
       p.rod(along(t), along(t + 0.03), 0.021, accent, 0.021, 0.88, 12);
     }
   }
-  p.oval([-0.05, 0.409, -0.48], [0.017, 0.031, 0.018], alloy);
+  fork.oval([-0.05, 0.409, -0.48], [0.017, 0.031, 0.018], alloy);
   p.oval([-0.057, 0.367, 0.436], [0.017, 0.019, 0.03], alloy);
   p.lengthwise(
     [0, 0.96, 0.268],
@@ -415,11 +432,23 @@ export function makeBike(root: T.Group, metal: T.Material, kit: Required<Kit>, r
       5,
     );
   }
-  cockpit(p);
+  cockpit(fork);
+  fork.mesh(handlebars, metal);
   p.mesh(root, metal);
   return {
     wheels,
     crankset,
+    handlebars,
+    steer(angle: number) {
+      column.quaternion.setFromAxisAngle(axisOfSteering, angle);
+    },
+    wristPosition(side: number, out: T.Vector3) {
+      return out
+        .set(side * 0.187, 0.89, -0.494)
+        .sub(column.position)
+        .applyQuaternion(column.quaternion)
+        .add(column.position);
+    },
     repaintFrame(index: number) {
       paint.set(finishes[index]);
       accent.set(lettering(index));

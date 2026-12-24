@@ -138,3 +138,106 @@ test('實際進入 3D 賽道、收幣、切換視角、暫停、繼續與結算'
   await expect(page.getByRole('dialog')).toContainText('累積里程');
   expect(errors).toEqual([]);
 });
+
+const technique = (page, key) => page.locator(`.techniques button[data-key="Key${key}"]`);
+const pressed = (page, key, active) =>
+  expect(technique(page, key)).toHaveAttribute('aria-pressed', String(active));
+const speed = (page) =>
+  expect.poll(async () => parseInt(await page.locator('.hud .speed').textContent(), 10), { timeout: 60000 });
+
+// 先開始觀察短暫的兔跳狀態，以免軟體繪圖時兩次輪詢之間已經落地。
+async function expectHop(page, trigger) {
+  const hop = technique(page, 'K');
+  await hop.evaluate((element) => {
+    const observer = new MutationObserver(() => {
+      if (element.getAttribute('aria-pressed') === 'true') {
+        element.dataset.observedHop = 'true';
+        observer.disconnect();
+      }
+    });
+    observer.observe(element, { attributes: true, attributeFilter: ['aria-pressed'] });
+  });
+  await trigger();
+  await expect(hop).toHaveAttribute('data-observed-hop', 'true');
+  await pressed(page, 'K', false);
+}
+
+async function startTechniques(page, auto) {
+  // 降低軟體繪圖負擔，仍透過實際騎乘達到各技巧的速度門檻。
+  await page.addInitScript((auto) => {
+    localStorage.setItem('velo-kyoto-v1', JSON.stringify({ auto, sound: false, music: false, quality: 1 }));
+  }, auto);
+  await page.goto('./');
+  await button(page, '開始騎乘').click();
+  await expect(page.locator('.hud')).toBeVisible({ timeout: 60000 });
+  for (const key of ['J', 'K', 'L', 'F', 'V']) {
+    await expect(technique(page, key)).toBeInViewport({ ratio: 0.99 });
+    await pressed(page, key, false);
+  }
+}
+
+test('鍵盤技巧需符合速度門檻，點按兔跳及按住其他技巧後能回正', async ({ page }) => {
+  test.setTimeout(180000);
+  await page.setViewportSize({ width: 1024, height: 576 });
+  await startTechniques(page, false);
+  for (const [key, hint] of [
+    ['J', '甩尾需達 12 km/h'],
+    ['L', '翹孤輪需達 4 km/h'],
+  ]) {
+    await page.keyboard.down('Key' + key);
+    await expect(page.locator('.hud')).toContainText(hint);
+    await pressed(page, key, false);
+    await page.keyboard.up('Key' + key);
+  }
+  await expectHop(page, () => page.keyboard.press('KeyK'));
+  await page.keyboard.down('KeyF');
+  await pressed(page, 'F', true);
+  await speed(page).toBeGreaterThanOrEqual(18);
+  await page.keyboard.up('KeyF');
+  await pressed(page, 'F', false);
+  for (const key of ['J', 'L', 'V']) {
+    await page.keyboard.down('Key' + key);
+    await pressed(page, key, true);
+    await page.keyboard.up('Key' + key);
+    await pressed(page, key, false);
+  }
+});
+
+test.describe('手機技巧操作', () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+
+  test('單指兔跳、長按技巧、雙指煞車與觸控取消', async ({ page, context }) => {
+    test.setTimeout(180000);
+    await startTechniques(page, true);
+    const cdp = await context.newCDPSession(page);
+    // 透過瀏覽器派送多點觸控，讓瀏覽器判斷落點、分配 pointerId 並處理指標捕捉。
+    const finger = async (target, id = 1) => {
+      const { x, y, width, height } = await target.boundingBox();
+      return { id, x: x + width / 2, y: y + height / 2 };
+    };
+    const touch = (type, ...touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+    await expectHop(page, () => technique(page, 'K').tap());
+    const stand = await finger(technique(page, 'F'));
+    await touch('touchStart', stand);
+    await pressed(page, 'F', true);
+    await speed(page).toBeGreaterThanOrEqual(18);
+    await touch('touchEnd');
+    await pressed(page, 'F', false);
+    const wheelie = await finger(technique(page, 'L'));
+    await touch('touchStart', wheelie);
+    await pressed(page, 'L', true);
+    await touch('touchStart', wheelie, await finger(button(page, '煞車'), 2));
+    await pressed(page, 'L', false);
+    await speed(page).toBe(0);
+    await touch('touchEnd');
+    await speed(page).toBeGreaterThanOrEqual(16);
+    await pressed(page, 'L', false);
+    for (const key of ['J', 'V']) {
+      await touch('touchStart', await finger(technique(page, key)));
+      await pressed(page, key, true);
+      await touch('touchCancel');
+      await pressed(page, key, false);
+    }
+    await cdp.detach();
+  });
+});

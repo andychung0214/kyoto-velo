@@ -19,6 +19,7 @@ import {
   medal,
   medals,
   paintColors,
+  techniques,
 } from './game/ride';
 import type { World } from './game/world';
 
@@ -36,6 +37,8 @@ export class App {
   page: Page = 'menu';
   panel: Panel = '';
   slots = slots;
+  techniques = techniques;
+  private hopQueued = false;
   paintColors = paintColors;
   sights = sights;
   medals = medals;
@@ -176,10 +179,12 @@ export class App {
         'KeyP',
         'ShiftLeft',
         'ShiftRight',
-      ].includes(k)
+      ].includes(k) ||
+      techniques.some((action) => action.code === k)
     ) {
       e.preventDefault();
       this.keys.add(k);
+      if (!e.repeat && k === 'KeyK') this.hopQueued = true;
       if (!e.repeat && k === 'KeyC') this.camera();
       if (!e.repeat && k === 'KeyP') this.pause();
     }
@@ -191,6 +196,7 @@ export class App {
     e.preventDefault();
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     this.touches.set(e.pointerId, key);
+    if (key === 'KeyK') this.hopQueued = true;
   }
   @HostListener('window:pointerup', ['$event'])
   @HostListener('window:pointercancel', ['$event'])
@@ -204,6 +210,7 @@ export class App {
     return false;
   }
   clearInput() {
+    this.hopQueued = false;
     this.keys.clear();
     this.touches.clear();
     this.dragging = undefined;
@@ -339,9 +346,15 @@ export class App {
       brake: this.active('KeyS', 'ArrowDown'),
       pedal: this.active('KeyW', 'ArrowUp'),
       sprint: this.active('Space', 'ShiftLeft', 'ShiftRight'),
+      drift: this.active('KeyJ'),
+      hop: this.hopQueued || this.active('KeyK'),
+      wheelie: this.active('KeyL'),
+      stand: this.active('KeyF'),
+      tuck: this.active('KeyV'),
     };
     const ride = this.ride;
     for (let t = dt; t > 0; t -= 1 / 90) ride.advance(Math.min(t, 1 / 90), keys);
+    if (dt > 0) this.hopQueued = false;
     this.world?.render(ride, dt);
     this.sound.ride(ride.speed, ride.pedaling, ride.sprinting, ride.zone);
     if (ride.elapsed - this.lastSave > 5) {

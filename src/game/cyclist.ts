@@ -266,7 +266,15 @@ function flexJoint(mesh: T.Mesh, center: number, span: number) {
   };
 }
 
-function arm(root: T.Group, side: number, cloth: T.Material, tier: number, rival: boolean, fabric: Tint) {
+function arm(
+  root: T.Group,
+  handlebars: T.Group,
+  side: number,
+  cloth: T.Material,
+  tier: number,
+  rival: boolean,
+  fabric: Tint,
+) {
   const upper = new Parts(rival),
     lower = new Parts(rival),
     hand = new Parts(rival);
@@ -362,7 +370,7 @@ function arm(root: T.Group, side: number, cloth: T.Material, tier: number, rival
     hand.oval([x + side * 0.016, 0.844 + j * 0.007, -0.523 - j * 0.015], [0.013, 0.022, 0.011], black, 8);
     hand.oval([x + side * 0.01, 0.825 + j * 0.007, -0.525 - j * 0.015], [0.012, 0.012, 0.009], skin, 8);
   }
-  hand.mesh(root, cloth);
+  hand.mesh(handlebars, cloth);
   const forearm = lower.mesh(root, cloth);
   return { side, upper: upper.mesh(root, cloth), lower: forearm, flex: flexJoint(forearm, 0.274, 0.064) };
 }
@@ -713,69 +721,97 @@ function leg(
   };
 }
 
-/** 以手腕或腳踝為原點解平面雙連桿，膝蓋向前、手肘向後。 */
+type Posture = Pick<
+  import('./ride').Ride,
+  'wheelie' | 'slide' | 'crouch' | 'stand' | 'tuck' | 'lean' | 'air' | 'rearWheel'
+>;
+
+/** 由手腕或腳踝解雙連桿，讓轉把和重心側移時的手肘與膝蓋維持自然彎曲。 */
 function articulate(
   lower: T.Mesh,
   upper: T.Mesh,
   x: number,
   y: number,
   z: number,
+  endX: number,
   endY: number,
   endZ: number,
   a: number,
   b: number,
   direction: number,
 ) {
-  const dy = endY - y,
+  const dx = endX - x,
+    dy = endY - y,
     dz = endZ - z;
-  const distance = Math.hypot(dy, dz);
+  const plane = Math.hypot(dy, dz);
+  const distance = Math.hypot(dx, plane);
   const along = (distance * distance + a * a - b * b) / (2 * distance);
   const offset = Math.sqrt(Math.max(0, a * a - along * along)) * direction;
-  const jointY = y + (along * dy + offset * dz) / distance;
-  const jointZ = z + (along * dz - offset * dy) / distance;
+  const jointX = x + (along * dx) / distance;
+  const jointY = y + (along * dy) / distance + (offset * dz) / plane;
+  const jointZ = z + (along * dz) / distance - (offset * dy) / plane;
   lower.position.set(x, y, z);
-  lower.rotation.x = Math.atan2(jointZ - z, jointY - y);
-  upper.position.set(x, jointY, jointZ);
-  upper.rotation.x = Math.atan2(endZ - jointZ, endY - jointY);
+  lower.rotation.set(
+    Math.atan2(jointZ - z, jointY - y),
+    0,
+    -Math.atan2(jointX - x, Math.hypot(jointY - y, jointZ - z)),
+  );
+  upper.position.set(jointX, jointY, jointZ);
+  upper.rotation.set(
+    Math.atan2(endZ - jointZ, endY - jointY),
+    0,
+    -Math.atan2(endX - jointX, Math.hypot(endY - jointY, endZ - jointZ)),
+  );
+  lower.scale.y = upper.scale.y = Math.max(1, distance / (a + b));
 }
 
 function assemble(root: T.Group, kit: Required<Kit>, rival: boolean) {
   const shell = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.38, metalness: 0.23 });
   const cloth = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 });
-  const { wheels, crankset, repaintFrame } = makeBike(root, shell, kit, rival);
+  const { wheels, crankset, repaintFrame, handlebars, steer, wristPosition } = makeBike(
+    root,
+    shell,
+    kit,
+    rival,
+  );
   const body = group(root);
   const fabric = new Tint(finishes[kit.jerseyColor]);
   const repaintTorso = torso(body, cloth, kit, rival);
   const head = headAndHelmet(body, cloth, shell, kit.helmet, rival);
-  const arms = sides.map((side) => arm(root, side, cloth, kit.jersey, rival, fabric));
+  const arms = sides.map((side) => arm(root, handlebars, side, cloth, kit.jersey, rival, fabric));
   const legs = sides.map((side) => leg(root, side, cloth, shell, kit, rival, fabric));
 
-  const pose = (angle: number, roll: number, sprint: number) => {
-    wheels[0].rotation.x = wheels[1].rotation.x = -roll;
+  const shoulder = new T.Vector3(),
+    wrist = new T.Vector3();
+  const pose = (angle: number, roll: number, sprint: number, posture?: Posture) => {
+    const { wheelie = 0, slide = 0, crouch = 0, stand = 0, tuck = 0, lean: bank = 0, air = 0 } = posture ?? {};
+    steer(0.23 * slide - 0.06 * bank);
+    wheels[0].rotation.x = -roll;
+    wheels[1].rotation.x = -(posture?.rearWheel ?? roll);
     crankset.rotation.x = -angle;
     const c = Math.cos(angle),
       s = Math.sin(angle);
-    const hipY = 1.045 + 0.033 * sprint + (0.003 + sprint * 0.006) * c * c;
-    const hipZ = 0.237 - 0.048 * sprint;
-    const lean = -0.975 - 0.135 * sprint;
-    body.position.set(0, hipY, hipZ);
-    body.rotation.set(lean, -0.035 * s, (0.016 + sprint * 0.067) * c, 'XZY');
-    head.rotation.set(-lean - 0.16 - sprint * 0.06, 0.029 * s, 0);
-    const shoulderY = hipY + 0.544 * Math.cos(lean);
-    const shoulderZ = hipZ + 0.544 * Math.sin(lean);
+    const hipX = 0.025 * bank + 0.028 * slide + stand * 0.031 * c;
+    const hipY =
+      1.045 + 0.033 * sprint + (0.003 + sprint * 0.006) * c * c + 0.065 * stand - 0.055 * crouch + 0.05 * air;
+    const hipZ = 0.237 - 0.048 * sprint - 0.092 * stand + 0.035 * wheelie - 0.045 * crouch - 0.044 * air;
+    const lean =
+      -0.975 - 0.135 * sprint - 0.1 * stand - 0.32 * tuck - 0.2 * crouch - 0.24 * air + 0.05 * wheelie;
+    body.position.set(hipX, hipY, hipZ);
+    body.rotation.set(
+      lean,
+      -0.035 * s - 0.1 * slide,
+      (0.016 + sprint * 0.067 + stand * 0.063) * c + slide * 0.12,
+      'XZY',
+    );
+    head.rotation.set(-lean - 0.16 - sprint * 0.06 - wheelie * 0.42 - tuck * 0.17, 0.029 * s - 0.12 * slide, 0);
     for (const { side, upper, lower, flex } of arms) {
-      articulate(
-        lower,
-        upper,
-        side * 0.187,
-        0.89,
-        -0.494,
-        shoulderY + 0.007 * c * side,
-        shoulderZ,
-        0.274,
-        0.304,
-        -1,
-      );
+      shoulder
+        .set(side * 0.187, 0.544, 0)
+        .applyQuaternion(body.quaternion)
+        .add(body.position);
+      wristPosition(side, wrist);
+      articulate(lower, upper, wrist.x, wrist.y, wrist.z, shoulder.x, shoulder.y, shoulder.z, 0.274, 0.304, -1);
       flex(upper.rotation.x - lower.rotation.x);
     }
     for (const { side, upper, lower, foot, flex } of legs) {
@@ -786,7 +822,7 @@ function assemble(root: T.Group, kit: Required<Kit>, rival: boolean) {
       foot.rotation.x = pitch;
       const ankleY = y + 0.099 * Math.cos(pitch) - 0.12 * Math.sin(pitch);
       const ankleZ = z + 0.099 * Math.sin(pitch) + 0.12 * Math.cos(pitch);
-      articulate(lower, upper, side * 0.098, ankleY, ankleZ, hipY, hipZ, 0.43, 0.45, 1);
+      articulate(lower, upper, side * 0.098, ankleY, ankleZ, hipX + side * 0.098, hipY, hipZ, 0.43, 0.45, 1);
       flex(upper.rotation.x - lower.rotation.x);
     }
   };
@@ -849,11 +885,11 @@ export function createCyclist({ rival = false, kit }: { rival?: boolean; kit?: K
       }
       equipped = next;
     },
-    animate(crankRadians: number, wheelRadians: number, sprint: number) {
+    animate(crankRadians: number, wheelRadians: number, sprint: number, posture?: Posture) {
       angle = crankRadians;
       roll = wheelRadians;
       effort = sprint;
-      model.pose(angle, roll, effort);
+      model.pose(angle, roll, effort, posture);
     },
     dispose() {
       clearModel(root);

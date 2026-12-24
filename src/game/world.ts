@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { TireEffects } from './tire-effects';
 import { createCyclist } from './cyclist';
 import { contact, course, paint, place, point } from './course';
 import { Ride, Kit, clamp } from './ride';
@@ -71,6 +72,7 @@ export class World {
   private renderer: T.WebGLRenderer;
   private camera = new T.PerspectiveCamera(54, 1, 0.08, 1400);
   private track = new T.Scene();
+  private tires = new TireEffects(this.track);
   private studio = new T.Scene();
   private player = createCyclist();
   private sun = new T.DirectionalLight(0xffe5bf, 3.28);
@@ -78,6 +80,7 @@ export class World {
   private objects = new T.Group();
   private rivals: ReturnType<typeof createCyclist>[] = [];
   private shadow = new T.Group();
+  private footprint = contact(0.83, 2.3);
   private lastRide?: Ride;
   private effort = 0;
   private side = 0;
@@ -90,8 +93,6 @@ export class World {
   private frameTime = 0;
   private headroom = 0;
   private scratch = new T.Vector3();
-  private next = new T.Vector3();
-  private prev = new T.Vector3();
   private lightOffset = new T.Vector3(-30, 28, -36);
   private coins: T.Group[] = [];
   private cones: T.Group[] = [];
@@ -129,7 +130,7 @@ export class World {
     const key = new T.DirectionalLight(0xfff4ed, 2.4);
     key.position.set(3, 4, -1);
     this.studio.add(new T.HemisphereLight(0xf8faff, 0x9098a0, 1.78), key, rim, this.pivot, contact(1.35, 2.65));
-    this.shadow.add(contact(0.83, 2.3));
+    this.shadow.add(this.footprint);
     for (let i = 0; i < 220; i++)
       this.petals.set([Math.random() * 20 - 10, Math.random() * 10, Math.random() * 44 - 8], i * 3);
     this.particles.setAttribute('position', new T.BufferAttribute(new Float32Array(this.petals.length), 3));
@@ -205,6 +206,7 @@ export class World {
   }
   private setup(ride: Ride) {
     this.lastRide = ride;
+    this.tires.reset();
     this.side = 0;
     this.effort = 0;
     if (!this.updateCourse) {
@@ -241,42 +243,51 @@ export class World {
       mode = r.p.camera;
     this.effort += ((r.sprinting ? 1 : 0) - this.effort) * (1 - Math.exp(-dt * 6));
     this.side += (r.vx - this.side) * (1 - Math.exp(-dt * 8));
-    this.player.animate(r.crank, r.wheel, this.effort);
-    const body = place(this.player.root, s, x, 0.008, 0, true);
+    this.player.animate(r.crank, r.wheel, this.effort, r);
+    const yaw = this.side * 0.041 + r.slide * 0.55;
+    const body = place(this.player.root, s, x, 0.008 + r.airHeight, -yaw, true);
     body.visible = mode !== 2;
-    body.rotateY(-this.side * 0.041);
-    const mid = point(s, 0, 0, this.scratch);
-    const turn = point(s + 6, 0, 0, this.next)
-      .sub(mid)
-      .normalize()
-      .add(
-        point(s - 6, 0, 0, this.prev)
-          .sub(mid)
-          .normalize(),
-      );
-    body.rotateZ(clamp(-this.side * 0.06 - turn.x * 1.42, -0.32, 0.32));
-    place(this.shadow, s, x, 0, 0, true);
+    body.rotateZ(-r.lean * 0.43 + Math.cos(r.crank) * 0.085 * r.stand);
+    // 以後軸為支點抬起前輪，維持後輪接地。
+    const lift = r.wheelie * r.wheelie * (3 - 2 * r.wheelie);
+    const pitch = lift * (0.54 + 0.023 * Math.sin(time * 5.2));
+    body.translateY(0.34 * (1 - Math.cos(pitch)) + 0.5 * Math.sin(pitch));
+    body.translateZ(0.5 * (1 - Math.cos(pitch)) - 0.34 * Math.sin(pitch));
+    body.rotateX(pitch + r.jumpPitch);
+    place(this.shadow, s, x, 0, -yaw, true);
+    this.shadow.scale.set(1 + r.air * 0.3, 1, 1 - lift * 0.38);
+    this.footprint.position.z = 0.52 * lift;
+    this.footprint.material.opacity = 1 - 0.72 * r.air;
+    this.tires.update(s, x, r.speed, yaw, r.slide, r.landing, dt);
     const cam = this.camera;
-    const portrait = cam.aspect < 0.85;
+    const portrait = cam.aspect < 1;
+    // 直向觸控介面有兩排按鈕，保留後輪下方的空間。
+    const clearance = portrait && mode !== 2 ? clamp((940 - this.h) / 360, 0, 1) : 0;
     cam.fov = (mode === 2 ? 70 : mode === 1 ? 51 : 55) + this.effort * 6 + (portrait ? 9 : 0);
-    const back = mode === 2 ? -0.39 : mode === 1 ? 6.25 : 4.05;
+    const back = mode === 2 ? -0.39 : (mode === 1 ? 6.25 : 4.05) + (portrait ? 0.46 + 0.52 * clearance : 0);
     const h = mode === 2 ? 1.47 : mode === 1 ? 2.74 : 1.89;
     const offset = mode === 0 && !portrait ? 0.38 : 0;
+    const swing = mode === 2 ? 0 : (portrait ? 0.78 : 1.18) * lift;
+    const height =
+      mode === 2
+        ? r.airHeight + 0.33 * lift - 0.22 * r.tuck - 0.12 * r.crouch + 0.045 * r.stand
+        : 0.18 * r.airHeight + 0.16 * lift;
     cam.position.copy(
       point(
         s - back,
-        x + offset - this.side * (mode === 2 ? 0 : 0.17),
-        h + (Math.sin(r.crank * 2) * 0.013 * r.speed) / 10,
+        clamp(x + offset + swing - this.side * (mode === 2 ? 0 : 0.17), -4, 4),
+        h + height + (Math.sin(r.crank * 2) * 0.013 * r.speed) / 10,
       ),
     );
     cam.lookAt(
       point(
         s + (mode === 2 ? 16 : 7),
-        x * 0.89 + this.side * 0.05,
-        mode === 2 ? 1.1 : mode === 1 ? 0.98 : 1.19,
+        x * 0.89 + this.side * 0.05 - swing * 0.96,
+        mode === 2 ? 1.1 + height + lift * 1.2 : (mode === 1 ? 0.98 : 1.19) + height,
       ),
     );
-    cam.rotateZ(this.side * 0.007);
+    if (portrait && mode !== 2) cam.rotateX(-0.027 - 0.069 * clearance);
+    cam.rotateZ(this.side * 0.007 - r.lean * (mode === 2 ? 0.14 : 0.026));
     cam.updateProjectionMatrix();
     point(s + 8, 0, 0, this.center);
     this.sun.position.copy(this.center).add(this.lightOffset);

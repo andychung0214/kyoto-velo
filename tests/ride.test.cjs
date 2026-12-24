@@ -103,6 +103,218 @@ describe('操控與騎乘物理', () => {
   });
 });
 
+describe('騎乘技巧與動作切換', () => {
+  function rolling(speed = 9, onEvent) {
+    const r = emptyRoad(onEvent);
+    r.speed = speed;
+    return r;
+  }
+
+  function hold(r, frames, input = {}) {
+    const keys = { ...neutral, ...input };
+    for (let i = 0; i < frames; i++) r.advance(dt, keys);
+  }
+
+  test.each([-1, 1])('甩尾方向跟隨轉向 %i，消耗車速，鬆開後恢復抓地力', (steer) => {
+    const r = rolling();
+    const turning = rolling();
+    hold(r, 24, { drift: true, steer });
+    hold(turning, 24, { steer });
+    expect(r.slide * steer).toBeGreaterThan(0);
+    expect(r.x * steer).toBeGreaterThan(0);
+    expect(r.speed).toBeLessThan(turning.speed);
+    expect(r.rearWheel).toBeLessThan(r.wheel);
+    expect(turning.rearWheel).toBe(turning.wheel);
+    const peak = Math.abs(r.slide);
+    hold(r, 21);
+    expect(Math.abs(r.slide)).toBeLessThan(peak * 0.25);
+  });
+
+  test('低於時速 12 公里不能甩尾，單按甩尾向路中央滑移，普通轉向左右傾車', () => {
+    const slow = rolling(11.9 / 3.6);
+    const straight = rolling();
+    hold(slow, 1, { drift: true, steer: 1 });
+    straight.x = 1;
+    hold(straight, 12, { drift: true });
+    expect(slow.slide).toBe(0);
+    expect(straight.slide).toBeLessThan(0);
+    expect(straight.x).toBeLessThan(1);
+    const left = rolling();
+    const right = rolling();
+    hold(left, 12, { steer: -1 });
+    hold(right, 12, { steer: 1 });
+    expect(left.lean * right.lean).toBeLessThan(0);
+  });
+
+  test('起跳需要 14 點體力，低於門檻時不扣點也不離地', () => {
+    const low = rolling();
+    const enough = rolling();
+    low.stamina = 13;
+    enough.stamina = 14;
+    for (const r of [low, enough]) hold(r, 1, { hop: true });
+    expect(low.stamina).toBeGreaterThanOrEqual(13);
+    expect(enough.stamina).toBeLessThan(0.2);
+    for (const r of [low, enough]) hold(r, 30);
+    expect(low.airHeight).toBe(0);
+    expect(enough.airHeight).toBeGreaterThan(0.67);
+  });
+
+  test.each([60, 90])('每秒更新 %i 次時都會先壓車、騰空、落地，長按只跳一次', (hz) => {
+    const r = rolling();
+    const keys = { ...neutral, hop: true };
+    let airborne = 0;
+    let peak = 0;
+    let impact = 0;
+    let takeoff = 0;
+    for (let i = 0; i < hz * 3; i++) {
+      r.advance(1 / hz, keys);
+      if (r.airHeight > 0) {
+        if (!airborne) takeoff = r.elapsed;
+        airborne++;
+        peak = Math.max(peak, r.airHeight);
+      }
+      impact = Math.max(impact, r.landing);
+    }
+    expect(takeoff).toBeCloseTo(0.12, 1);
+    expect(peak).toBeCloseTo(0.82, 1);
+    expect(airborne / hz).toBeCloseTo(0.82, 1);
+    expect(impact).toBeGreaterThan(0);
+    expect(impact).toBeLessThanOrEqual(1);
+    expect(r.landing).toBeLessThan(0.01);
+    expect(r.airHeight).toBe(0);
+    hold(r, 1);
+    hold(r, 30, { hop: true });
+    expect(r.airHeight).toBeGreaterThan(0.67);
+  });
+
+  test('落地後的冷卻時間內再按跳躍不會重複起跳或扣體力', () => {
+    const r = rolling();
+    hold(r, 1, { hop: true });
+    hold(r, 30);
+    expect(r.airHeight).toBeGreaterThan(0);
+    for (let i = 0; i < 45 && r.airHeight > 0; i++) hold(r, 1);
+    expect(r.airHeight).toBe(0);
+    const stamina = r.stamina;
+    hold(r, 1, { hop: true });
+    hold(r, 30);
+    expect(r.airHeight).toBe(0);
+    expect(r.stamina).toBeGreaterThanOrEqual(stamina);
+  });
+
+  test('越障提示跟隨騎乘路線，同排兩個路錐的碰撞區重疊也只會發一次獎勵', () => {
+    const events = jest.fn();
+    const r = rolling(10, events);
+    r.items = [-0.29, 0.29].map((x) => ({ type: 'cone', s: 10, x, taken: false }));
+    r.x = 1.9;
+    expect(r.hopCue).toBe('');
+    r.x = 0;
+    expect(r.hopCue).toBe('準備兔跳');
+    hold(r, 28);
+    expect(r.hopCue).toBe('現在起跳');
+    hold(r, 1, { hop: true });
+    expect(r.hopCue).toBe('');
+    hold(r, 38);
+    expect(r.clears).toBe(1);
+    expect(r.earned).toBe(5);
+    expect(r.p.coins).toBe(5);
+    expect(events).toHaveBeenCalledTimes(1);
+    expect(events).toHaveBeenCalledWith('coin');
+  });
+
+  test('手動踩踏時從靜止直接按住翹孤輪不會代替起步', () => {
+    const r = rolling(0);
+    r.p.auto = false;
+    hold(r, 100, { wheelie: true });
+    expect(r.pedaling).toBe(false);
+    expect(r.wheelie).toBe(0);
+  });
+
+  test('翹孤輪耗盡體力後會回正，鬆開並恢復足夠體力後能再次抬輪', () => {
+    const r = rolling();
+    r.stamina = 2;
+    hold(r, 120, { wheelie: true });
+    expect(r.wheelie).toBe(0);
+    expect(r.exhausted).toBe(true);
+    hold(r, 180);
+    expect(r.stamina).toBeGreaterThan(12);
+    hold(r, 45, { wheelie: true });
+    expect(r.wheelie).toBe(1);
+  });
+
+  test('適時跳躍能越過路錐，起跳太晚仍會碰撞', () => {
+    function approach(at) {
+      const events = jest.fn();
+      const r = rolling(9, events);
+      r.items = [{ type: 'cone', s: at, x: 0, taken: false }];
+      r.chain = 4;
+      hold(r, 1, { hop: true });
+      hold(r, 35);
+      expect(r.s).toBeGreaterThan(at);
+      return { r, events };
+    }
+    const clear = approach(4.5);
+    const late = approach(1.4);
+    expect(clear.events).not.toHaveBeenCalledWith('hit');
+    expect(clear.r.chain).toBe(4);
+    expect(late.events).toHaveBeenCalledWith('hit');
+    expect(late.r.chain).toBe(0);
+    expect(clear.r.speed).toBeGreaterThan(late.r.speed);
+  });
+
+  test('抬前輪消耗體力並降低轉向幅度，維持抬輪時無法起跳', () => {
+    const r = rolling();
+    const normal = rolling();
+    hold(r, 30, { wheelie: true });
+    hold(normal, 30);
+    expect(r.wheelie).toBeGreaterThan(0.5);
+    expect(r.wheelie).toBeLessThanOrEqual(1);
+    expect(r.stamina).toBeLessThan(100);
+    hold(r, 25, { wheelie: true, hop: true, steer: 1 });
+    hold(normal, 25, { steer: 1 });
+    expect(r.airHeight).toBe(0);
+    expect(r.x).toBeLessThan(normal.x);
+  });
+
+  test.each([
+    ['鬆開', {}],
+    ['煞車', { wheelie: true, brake: true }],
+  ])('抬前輪後%s會讓前輪落地', (_, release) => {
+    const r = rolling();
+    hold(r, 30, { wheelie: true });
+    expect(r.wheelie).toBeGreaterThan(0.5);
+    hold(r, 40, release);
+    expect(r.wheelie).toBeLessThan(0.05);
+  });
+
+  test('低趴時暫停自動踩踏，滑行速度比普通滑行高，鬆開後恢復踩踏', () => {
+    const tucked = rolling(14);
+    const coast = rolling(14);
+    coast.p.auto = false;
+    hold(tucked, 60, { tuck: true });
+    hold(coast, 60);
+    expect(tucked.tuck).toBeGreaterThan(0.8);
+    expect(tucked.pedaling).toBe(false);
+    expect(tucked.crank).toBe(0);
+    expect(tucked.speed).toBeGreaterThan(coast.speed);
+    hold(tucked, 45);
+    expect(tucked.pedaling).toBe(true);
+    expect(tucked.tuck).toBeLessThan(0.05);
+  });
+
+  test('站姿抽車可獨立於衝刺提高加速度並消耗體力，鬆開後回到坐姿', () => {
+    const standing = rolling();
+    const seated = rolling();
+    hold(standing, 60, { stand: true });
+    hold(seated, 60);
+    expect(standing.stand).toBeGreaterThan(0.8);
+    expect(standing.sprinting).toBe(false);
+    expect(standing.speed).toBeGreaterThan(seated.speed);
+    expect(standing.stamina).toBeLessThan(seated.stamina);
+    hold(standing, 45);
+    expect(standing.stand).toBeLessThan(0.05);
+  });
+});
+
 describe('代幣、裝備與進度', () => {
   test('六連擊獲得額外代幣，漏掉一枚後重算，已領取的代幣不會重複計入', () => {
     const events = jest.fn();

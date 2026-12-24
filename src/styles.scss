@@ -466,6 +466,40 @@ kbd {
   text-align: center;
   min-width: 26px;
 }
+.control-guide {
+  display: grid;
+  grid-template-columns: 1fr 1.12fr;
+  gap: 32px;
+  margin-top: 24px;
+  h3 {
+    font-size: 17px;
+    letter-spacing: 0.09em;
+  }
+  .setting {
+    min-height: 52px;
+  }
+  .guide-action {
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 1.65;
+    color: #d5dce0;
+    border-top: var(--line);
+    padding: 10px 0;
+    strong {
+      color: white;
+      font-size: 15px;
+    }
+  }
+}
+@media (max-width: 740px) {
+  .control-guide {
+    grid-template-columns: 1fr;
+    gap: 24px;
+  }
+}
 .dialog.wide {
   width: min(100%, 790px);
 }
@@ -888,11 +922,72 @@ main.game {
   padding: 7px 15px;
   border-radius: 8px;
 }
+.floating b.hop-cue,
+.techniques button.cued {
+  border-color: #ffce64;
+  color: #ffda71;
+}
+.floating b.takeoff {
+  background: #ffda71;
+  color: #15171d;
+}
 .hints kbd:nth-of-type(n + 3) {
   margin-left: 12px;
 }
 .touch {
   display: none;
+}
+.techniques {
+  position: absolute;
+  bottom: var(--edge);
+  right: var(--edge);
+  display: flex;
+  gap: 5px;
+  button {
+    background: #0a1019dd;
+    border: var(--line);
+    border-radius: 8px;
+    min-height: 43px;
+    gap: 5px;
+    padding: 6px 9px 6px 4px;
+    white-space: nowrap;
+    font-size: 14px;
+    transition:
+      background 0.09s,
+      opacity 0.09s;
+    user-select: none;
+    -webkit-touch-callout: none;
+    v-icon {
+      display: none;
+    }
+    &[aria-pressed='true'] {
+      background: var(--accent);
+      border-color: #fffb;
+      box-shadow: 0 2px 10px #0002;
+    }
+    &.cooling {
+      opacity: 0.55;
+    }
+  }
+}
+@media (hover: hover) {
+  .techniques button:hover {
+    border-color: #fffc;
+  }
+}
+@media (min-width: 901px) and (max-width: 1100px) {
+  .hints {
+    padding-inline: 8px;
+    gap: 4px;
+  }
+  .hints kbd:nth-of-type(n + 3) {
+    margin-left: 3px;
+  }
+  .techniques button {
+    padding-inline: 3px 6px;
+    gap: 3px;
+    font-size: 13px;
+  }
 }
 .hit {
   box-shadow: inset 0 0 100px #fe480470;
@@ -900,6 +995,37 @@ main.game {
 @media (pointer: coarse), (max-width: 900px) {
   .hints {
     display: none;
+  }
+  .techniques {
+    bottom: calc(max(18px, env(safe-area-inset-bottom)) + 74px);
+    right: max(var(--edge), env(safe-area-inset-right));
+    left: max(var(--edge), env(safe-area-inset-left));
+    gap: 10px;
+    button {
+      flex-direction: column;
+      width: 64px;
+      height: 56px;
+      font-size: 13px;
+      gap: 2px;
+      padding: 0;
+      background: #0a1019c4;
+      border-color: #fff4;
+      border-radius: 14px;
+      v-icon {
+        display: inline-flex;
+        font-size: 16px;
+      }
+      kbd {
+        display: none;
+      }
+    }
+    button[data-key='KeyF'],
+    button[data-key='KeyV'] {
+      order: -1;
+    }
+    button[data-key='KeyJ'] {
+      margin-left: auto;
+    }
   }
   .touch {
     position: absolute;
@@ -1207,6 +1333,17 @@ main.game {
     margin: 0;
     font-size: 13px;
   }
+  .techniques {
+    bottom: calc(max(18px, env(safe-area-inset-bottom)) + clamp(49px, 14.4vw, 66px) + 8px);
+    gap: 6px;
+    left: 10px;
+    right: 10px;
+    button {
+      width: clamp(49px, 14.4vw, 66px);
+      height: 51px;
+      font-size: 12px;
+    }
+  }
   .touch {
     gap: 6px;
     left: 10px;
@@ -1362,6 +1499,15 @@ main.game {
   }
   .floating b {
     font-size: 13px;
+  }
+  .techniques {
+    bottom: calc(max(18px, env(safe-area-inset-bottom)) + 59px);
+    button {
+      width: 52px;
+      height: 48px;
+      font-size: 12px;
+      gap: 0;
+    }
   }
   .touch button {
     width: 52px;

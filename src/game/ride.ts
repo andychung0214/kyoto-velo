@@ -170,7 +170,48 @@ export const climb = Math.round(
   ),
 );
 export const clamp = (x: number, low: number, high: number) => Math.min(high, Math.max(low, x));
-export type Input = { steer: number; pedal: boolean; brake: boolean; sprint: boolean };
+export type Input = {
+  steer: number;
+  pedal: boolean;
+  brake: boolean;
+  sprint: boolean;
+  drift?: boolean;
+  hop?: boolean;
+  wheelie?: boolean;
+  stand?: boolean;
+  tuck?: boolean;
+};
+export const techniques = [
+  {
+    code: 'KeyJ',
+    key: 'J',
+    label: '甩尾',
+    icon: 'drift',
+    help: '時速達 12 公里後按住滑移減速。可搭配方向鍵，鬆開回正。',
+  },
+  {
+    code: 'KeyK',
+    key: 'K',
+    label: '兔跳',
+    icon: 'hop',
+    help: '提前約半秒點按，消耗 14 點體力。跳過一排路錐可得 5 枚代幣。',
+  },
+  {
+    code: 'KeyL',
+    key: 'L',
+    label: '翹孤輪',
+    icon: 'wheelie',
+    help: '時速達 4 公里後按住抬起前輪。持續消耗體力，放開或煞車落地。',
+  },
+  { code: 'KeyF', key: 'F', label: '抽車', icon: 'stand', help: '按住離座踩踏，增加上坡和起步的推力。' },
+  { code: 'KeyV', key: 'V', label: '低趴', icon: 'tuck', help: '按住收身滑行，降低風阻、恢復體力，適合下坡。' },
+] as const;
+export const roadHeading = (s: number) =>
+  0.295 * Math.cos(s / 55) + 0.14 * Math.sin(s / 32) + 0.06 * Math.cos(s / 21);
+const approach = (value: number, target: number, step: number) => value + clamp(target - value, -step, step);
+const preload = 0.12;
+const flight = 0.82;
+const hopCost = 14;
 export type EventName = 'coin' | 'gate' | 'finish' | 'hit';
 export interface Marker {
   s: number;
@@ -215,7 +256,53 @@ export class Ride {
   until = 0;
   hurt = 0;
   wheel = 0;
+  rearWheel = 0;
   crank = 0;
+  slide = 0;
+  lean = 0;
+  wheelie = 0;
+  stand = 0;
+  tuck = 0;
+  crouch = 0;
+  air = 0;
+  airHeight = 0;
+  jumpPitch = 0;
+  landing = 0;
+  hopCooldown = 0;
+  clears = 0;
+  private jumpTime = -1;
+  private lastClear = -1;
+  private hopHeld = false;
+  private driftHeld = false;
+  private wheelieHeld = false;
+  private skidDirection = 0;
+  private skidTime = 0;
+  private balanceTime = 0;
+  private spent = false;
+  get jumping() {
+    return this.jumpTime >= 0;
+  }
+  get hopCue() {
+    if (this.speed < 3 || this.hopCooldown || this.stamina < hopCost || this.wheelie || this.slide || this.hurt)
+      return '';
+    for (const item of this.items) {
+      const time = (item.s - this.s) / this.speed;
+      if (time > 1.35) break;
+      if (item.type === 'cone' && time >= 0.41 && Math.abs(item.x - this.x) < 0.5) {
+        return time > 0.645 ? '準備兔跳' : '現在起跳';
+      }
+    }
+    return '';
+  }
+  get technique() {
+    if (this.jumping) return '兔跳';
+    if (Math.abs(this.slide) > 0.06) return '甩尾';
+    if (this.wheelie > 0.06) return '翹孤輪';
+    if (this.stand > 0.1) return '抽車';
+    if (this.tuck > 0.1) return '低趴';
+    if (Math.abs(this.lean) > 0.39) return '壓車過彎';
+    return '';
+  }
   items = markers();
   rivals = Array.from({ length: 10 }, (_, i) => ({
     s: 34 + i * 131,
@@ -247,28 +334,99 @@ export class Ride {
     this.p.coins += n;
     this.p.earned += n;
   }
+  private move(dt: number, keys: Input) {
+    const ready = !this.hurt && !keys.brake;
+    const wantHop = keys.hop && !this.hopHeld;
+    const wantDrift = keys.drift && !this.driftHeld;
+    const wantLift = keys.wheelie && !this.wheelieHeld;
+    this.hopHeld = !!keys.hop;
+    this.driftHeld = !!keys.drift;
+    this.wheelieHeld = !!keys.wheelie;
+    this.hopCooldown = Math.max(0, this.hopCooldown - dt);
+    this.landing = Math.max(0, this.landing - dt * 5);
+    if (!keys.stand && !keys.drift && !keys.wheelie && this.stamina > 12) this.spent = false;
+    if (wantHop && !this.jumping && !this.hopCooldown) {
+      if (!ready || this.wheelie > 0 || this.slide !== 0) this.notify('雙輪回正後再兔跳', 1);
+      else if (this.stamina < hopCost) this.notify('兔跳需要 14 點體力', 1);
+      else {
+        this.jumpTime = 0;
+        this.hopCooldown = preload + flight + 0.48;
+        this.stamina -= hopCost;
+      }
+    }
+    // 先預壓，再以拋物線離地。前輪先抬，接著提起後輪，落地時屈膝。
+    if (this.jumping) {
+      this.jumpTime += dt;
+      const t = clamp((this.jumpTime - preload) / flight, 0, 1);
+      this.air = Math.sin(t * Math.PI);
+      this.airHeight = 4.905 * flight * flight * t * (1 - t);
+      this.jumpPitch = 0.2 * Math.sin(t * 2 * Math.PI) + 0.055 * this.air;
+      if (t >= 1) {
+        this.jumpTime = -1;
+        this.air = this.airHeight = this.jumpPitch = 0;
+        this.landing = 1;
+      }
+    }
+    this.crouch = this.jumping
+      ? clamp(1 - Math.abs(this.jumpTime - preload) / preload, 0, 1)
+      : 0.72 * Math.sin(this.landing * Math.PI);
+    const free = ready && !this.jumping && this.landing < 0.45;
+    const canWork = free && !this.spent && this.stamina > 0;
+    if (wantDrift && this.kph < 12) this.notify('甩尾需達 12 km/h', 1.1);
+    if (wantLift && this.kph < 4) this.notify('翹孤輪需達 4 km/h', 1.1);
+    if ((wantLift || wantDrift) && this.spent) this.notify('鬆開技巧鍵，恢復體力', 1.1);
+    const sliding = canWork && keys.drift && !this.wheelie && this.kph >= (this.skidTime ? 6 : 12);
+    if (sliding) {
+      if (!this.skidTime) this.skidDirection = keys.steer || (this.x > 0 ? -1 : 1);
+      if (keys.steer) this.skidDirection = keys.steer;
+      this.skidTime += dt;
+    } else this.skidTime = 0;
+    this.slide = approach(this.slide, sliding ? this.skidDirection : 0, dt * (sliding ? 4.7 : 4));
+    const lifting = canWork && keys.wheelie && !this.slide && this.kph >= 4;
+    this.balanceTime = lifting ? this.balanceTime + dt : 0;
+    this.wheelie = approach(this.wheelie, lifting ? 1 : 0, dt * (lifting ? 2.55 : keys.brake ? 5.6 : 3.12));
+    const normal = free && !this.slide && !this.wheelie;
+    const rising = canWork && normal && keys.stand;
+    const coasting = normal && !rising && keys.tuck && !keys.sprint;
+    this.stand = approach(this.stand, rising ? 1 : 0, dt * 4.5);
+    this.tuck = approach(this.tuck, coasting ? 1 : 0, dt * 4);
+    this.pedaling =
+      !keys.brake &&
+      !this.jumping &&
+      !this.slide &&
+      !coasting &&
+      !!(keys.pedal || keys.sprint || keys.stand || lifting || this.p.auto);
+    if (!keys.sprint && this.stamina > 12) this.exhausted = false;
+    this.sprinting = this.pedaling && !!normal && keys.sprint && !this.exhausted;
+    const effort =
+      (this.sprinting ? 13 / (1 + 0.12 * this.p.kit.jersey) : 0) +
+      (rising ? 6 : 0) +
+      (lifting ? 10 + Math.min(12, this.balanceTime * 2) : 0) +
+      (sliding ? 5 : 0);
+    const recovery = (this.pedaling ? 4.2 : 7) * (1 + 0.15 * this.p.kit.helmet);
+    this.stamina = clamp(this.stamina + dt * (effort ? -effort : this.jumping ? 0 : recovery), 0, 100);
+    if (!this.stamina && effort > 0) {
+      this.spent = true;
+      this.exhausted = true;
+      this.notify('鬆開按鍵，恢復體力', 1.4);
+    }
+    // 根據路線曲率與側向移動調整傾角，離地時沿用起跳方向。
+    const bend = (roadHeading(this.s + 1) - roadHeading(this.s - 1)) * 0.5;
+    const leanTarget = clamp(
+      (Math.atan((bend * this.speed * this.speed) / 9.81) / 0.55 + this.vx * 0.15 + this.slide * 0.43) *
+        (1 - this.wheelie * 0.85),
+      -1,
+      1,
+    );
+    this.lean = approach(this.lean, leanTarget, dt * (this.jumping ? 0.45 : 3.9));
+  }
   advance(dt: number, keys: Input) {
     if (this.finished) return;
     const kit = this.p.kit;
     const previous = this.s;
     this.elapsed += dt;
     this.hurt = Math.max(0, this.hurt - dt);
-    this.pedaling = !keys.brake && (keys.pedal || keys.sprint || this.p.auto);
-    if (!keys.sprint && this.stamina > 12) this.exhausted = false;
-    this.sprinting = this.pedaling && keys.sprint && !this.exhausted;
-    this.stamina = clamp(
-      this.stamina +
-        dt *
-          (this.sprinting
-            ? -13 / (1 + 0.12 * kit.jersey)
-            : (this.pedaling ? 4.2 : 7) * (1 + 0.15 * kit.helmet)),
-      0,
-      100,
-    );
-    if (!this.stamina && !this.exhausted) {
-      this.exhausted = true;
-      this.notify('放開衝刺，恢復體力');
-    }
+    this.move(dt, keys);
     this.draft = false;
     for (const rider of this.rivals) {
       rider.s += rider.speed * dt;
@@ -280,26 +438,41 @@ export class Ride {
       }
     }
     // 以瓦特換算驅動力，計入坡度、滾阻、風阻與跟車效益。
+    const climbing = this.stand * (145 + 1800 * Math.max(0, this.slope));
     const power = this.pedaling
-      ? 310 * (1 + 0.06 * kit.bike) + (this.sprinting ? 670 * (1 + 0.1 * kit.shoes) : 0)
+      ? (310 + climbing) * (1 + 0.06 * kit.bike) + (this.sprinting ? 670 * (1 + 0.1 * kit.shoes) : 0)
       : 0;
-    const aero = 0.196 * (1 - 0.06 * kit.wheels) * (this.draft ? 0.58 : 1) * this.speed * this.speed;
-    const acceleration =
-      (power / Math.max(this.speed, 2.3) - aero - 3.4) / 78 - 9.81 * this.slope - (keys.brake ? 6.5 : 0);
+    const drag = 1 - 0.39 * this.tuck + 0.12 * this.stand + 0.52 * this.wheelie + 0.44 * Math.abs(this.slide);
+    const aero = 0.196 * drag * (1 - 0.06 * kit.wheels) * (this.draft ? 0.58 : 1) * this.speed * this.speed;
+    const resistance = this.airHeight > 0 ? 0 : 3.4 / 78 + (keys.brake ? 6.5 : 2.85 * Math.abs(this.slide));
+    const acceleration = (power / Math.max(this.speed, 2.3) - aero) / 78 - 9.81 * this.slope - resistance;
     this.speed = clamp(this.speed + dt * acceleration, 0, 23);
-    this.vx += (keys.steer * Math.min(3.85, this.speed * 0.54) - this.vx) * (1 - Math.exp(-dt * 9));
+    const steer = keys.steer * (1 - 0.72 * this.wheelie) + this.slide * (keys.steer ? 0.39 : 0.54);
+    const response = this.airHeight > 0 ? 0 : this.slide ? 5 : 9;
+    this.vx += (steer * Math.min(3.85, this.speed * 0.54) - this.vx) * (1 - Math.exp(-dt * response));
     this.x = clamp(this.x + this.vx * dt, -3.35, 3.35);
     if (Math.abs(this.x) >= 3.35) this.vx = 0;
     this.s = Math.min(distance, this.s + this.speed * dt);
     this.p.meters += this.s - previous;
     this.top = Math.max(this.top, this.kph);
     this.p.maxSpeed = Math.max(this.top, this.p.maxSpeed);
-    this.wheel += (this.s - previous) / 0.337;
+    const roll = (this.s - previous) / 0.337;
+    this.wheel += roll;
+    this.rearWheel += roll * (1 - Math.abs(this.slide));
     if (this.pedaling) this.crank += dt * Math.min(this.sprinting ? 11.8 : 9.2, 3 + this.speed * 0.64);
     for (const item of this.items) {
       if (item.taken || item.s < previous || item.s > this.s) continue;
       if (item.type === 'cone') {
-        if (!this.hurt && Math.abs(item.x - this.x) < 0.5) {
+        if (Math.abs(item.x - this.x) >= 0.5) continue;
+        if (this.airHeight - 0.5 * Math.abs(Math.sin(this.jumpPitch)) >= 0.67) {
+          if (this.lastClear !== item.s) {
+            this.lastClear = item.s;
+            this.clears++;
+            this.reward(5);
+            this.notify('兔跳越障  ＋5', 1.4);
+            this.event('coin');
+          }
+        } else if (!this.hurt) {
           this.hurt = 1.1;
           this.speed *= 0.52;
           this.chain = 0;

@@ -1,10 +1,9 @@
 import * as T from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { clamp, distance, elevation, grade, sights, zoneAt } from './ride';
+import { clamp, distance, elevation, grade, sights, zoneAt, roadHeading as turn } from './ride';
 import { createKyoto } from './kyoto';
 import { createNature } from './nature';
 
-const turn = (s: number) => 0.295 * Math.cos(s / 55) + 0.14 * Math.sin(s / 32) + 0.06 * Math.cos(s / 21);
 const samples = Array.from({ length: distance + 450 }, () => new T.Vector3());
 for (let i = 1; i < samples.length; i++) {
   const a = turn(i - 100.5);

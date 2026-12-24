@@ -1,6 +1,12 @@
 import { Component, Input } from '@angular/core';
 
 const shapes: Record<string, string> = {
+  drift: 'M3 21c0-4 9-4 9-7s-8-2-8-6 5-5 10-5m-4 18c0-3 10-3 10-7s-9-4-9-6 3-1 7-1m-2-5 4 4-4 4',
+  hop: 'M2 18Q12-9 22 18M7 21h10m-5-2v-8m-3 3 3-3 3 3',
+  wheelie:
+    'M9.5 17a4 4 0 1 1-8 0 4 4 0 1 1 8 0M22 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M5.5 17l1-8 6 4.5L11 3l-3 1m4.5 9.5-7 3.5M18 8l-7-5',
+  stand: 'M18 4a2 2 0 1 1-4 0 2 2 0 1 1 4 0M12 7l-5 5 6 3-1 6M12 7l3 5h5M7 12l-1 5-4 3m0-11 3-4h-3',
+  tuck: 'M21 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0M18 12h-5l2-4h-5L6 12l6 4-2 5M2 6h4m-5 9h4m-3 4h4',
   volume: 'M3 9h4l5-4v14l-5-4H3z M16 8q4 4 0 8 M19 5q7 7 0 14',
   mute: 'M3 9h4l5-4v14l-5-4H3z M16 10l5 5m0-5-5 5',
   settings:
